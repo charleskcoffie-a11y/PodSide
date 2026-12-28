@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { HostGate } from '@/components/auth/host-gate'
 import { Button } from '@/components/ui/button'
+import { DeviceSelect } from '@/components/room/device-select'
+import { SoundMeter } from '@/components/room/sound-meter'
 import { StatusBadge } from '@/components/room/status-badge'
 import { VideoTile } from '@/components/room/video-tile'
+import { RecordingPreview, type StudioSettings } from '@/components/room/recording-preview'
 import { UploadProgressCard } from '@/components/room/upload-progress-card'
 import { appConfig } from '@/lib/config'
 import {
@@ -16,22 +19,42 @@ import {
 } from '@/lib/api-client'
 import { useMediaStream } from '@/lib/hooks/use-media-stream'
 import { useChunkedRecorder } from '@/lib/hooks/use-chunked-recorder'
+import { useDevices } from '@/lib/hooks/use-devices'
+import { useLocalCopy } from '@/lib/hooks/use-local-copy'
 import { useMixedRecorder } from '@/lib/hooks/use-mixed-recorder'
+import { useSecondCamera } from '@/lib/hooks/use-second-camera'
 import { useRoomSignaling } from '@/lib/hooks/use-room-signaling'
 import { ChunkUploadQueue, type QueueState } from '@/lib/upload/upload-queue'
 import { clearActiveSession, getActiveSession, saveActiveSession } from '@/lib/room-session-storage'
-import type { NameStyle, ParticipantRole, SessionStatus } from '@/lib/types'
-import type { StreamMixerLayout } from '@/lib/mixer/stream-mixer'
+import type { NameStyle, ParticipantRole, RoomUser, SessionStatus } from '@/lib/types'
+import type { MixerParticipant, MixerSettings } from '@/lib/mixer/stream-mixer'
 
 const trackType = 'camera-mic'
 
 const defaultQueueState: QueueState = {
   pendingChunks: 0,
+  pendingBytes: 0,
   uploadedChunks: 0,
   failedChunks: 0,
   retrying: false,
   lastError: null,
 }
+
+const defaultStudioSettings: StudioSettings = {
+  resolution: '1080p',
+  focus: 'auto',
+  secondName: '',
+  secondSubtitle: '',
+  layout: 'side-by-side',
+  showNames: true,
+  hostSubtitle: '',
+  guestSubtitle: '',
+  title: '',
+  showTitle: true,
+  saveLocalCopy: true,
+}
+
+const hostSubtitleKey = 'podside:host-subtitle'
 
 const toRole = (rawRole: string | null): ParticipantRole => (rawRole?.toLowerCase() === 'host' ? 'host' : 'guest')
 const toNameStyle = (rawStyle: string | null): NameStyle =>
@@ -73,8 +96,8 @@ function RoomStudio() {
   const [teleprompterText, setTeleprompterText] = useState('')
   const [teleprompterFontSize, setTeleprompterFontSize] = useState(32)
   const [teleprompterScrollSpeed, setTeleprompterScrollSpeed] = useState(1)
-  const [mixerLayout, setMixerLayout] = useState<StreamMixerLayout>('side-by-side')
-  const [remoteStreamsMap, setRemoteStreamsMap] = useState<Map<string, { stream: MediaStream; name: string }>>(new Map())
+  const [studio, setStudio] = useState<StudioSettings>(defaultStudioSettings)
+  const [remoteParticipant, setRemoteParticipant] = useState<{ user: RoomUser; stream: MediaStream } | null>(null)
   const [pendingGuestJoin, setPendingGuestJoin] = useState<{
     guestSocketId: string
     participantId: string
@@ -91,6 +114,35 @@ function RoomStudio() {
   const teleprompterScrollRef = useRef<HTMLDivElement | null>(null)
 
   const { stream: localStream, error: mediaError, requestMedia, stopMedia } = useMediaStream()
+  const secondCamera = useSecondCamera()
+  const { cameras, microphones } = useDevices(localStream !== null)
+  const mainCameraId = localStream?.getVideoTracks()[0]?.getSettings().deviceId ?? ''
+  const microphoneId = localStream?.getAudioTracks()[0]?.getSettings().deviceId ?? ''
+  const changeDevices = (changes: { cameraId?: string; microphoneId?: string }) =>
+    void requestMedia({ cameraId: mainCameraId, microphoneId, ...changes })
+  const secondStream = secondCamera.stream
+  const secondParticipantId = `${participantId}:second-camera`
+
+  const localDisplayName = useMemo(
+    () => styleDisplayName(participantName, participantNameStyle),
+    [participantName, participantNameStyle],
+  )
+
+  useEffect(() => {
+    const hostSubtitle = window.localStorage.getItem(hostSubtitleKey)
+    if (hostSubtitle) {
+      setStudio((previous) => ({ ...previous, hostSubtitle }))
+    }
+  }, [])
+
+  const handleStudioChange = useCallback((changes: Partial<StudioSettings>) => {
+    setStudio((previous) => ({ ...previous, ...changes }))
+    if (changes.hostSubtitle !== undefined) {
+      window.localStorage.setItem(hostSubtitleKey, changes.hostSubtitle)
+    }
+  }, [])
+
+  const { localCopy, reset: resetLocalCopy, add: addToLocalCopy, save: saveLocalCopy } = useLocalCopy()
 
   const handleFinalizeUploads = useCallback(async () => {
     if (!sessionId || isFinalizing) {
@@ -101,13 +153,7 @@ function RoomStudio() {
     setFinalizationError(null)
 
     try {
-      const queue = queueRef.current
-      if (queue) {
-        const flushed = await queue.flushAndWait()
-        if (!flushed) {
-          throw new Error('Timed out waiting for pending chunk uploads.')
-        }
-      }
+      await queueRef.current?.flushAndWait()
 
       await finalizeTrackUpload({
         roomId,
@@ -117,7 +163,7 @@ function RoomStudio() {
       })
 
       if (role === 'host' && !hostSessionCompletedRef.current) {
-        await completeSession(sessionId)
+        await completeSession(sessionId, studio.title.trim() || undefined)
         hostSessionCompletedRef.current = true
       }
 
@@ -129,7 +175,7 @@ function RoomStudio() {
     } finally {
       setIsFinalizing(false)
     }
-  }, [isFinalizing, participantId, role, roomId, sessionId])
+  }, [isFinalizing, participantId, role, roomId, sessionId, studio.title])
 
   const handleRecorderChunk = useCallback(
     async ({ blob, sequenceNumber, timestamp, mimeType }: { blob: Blob; sequenceNumber: number; timestamp: number; mimeType: string }) => {
@@ -164,24 +210,79 @@ function RoomStudio() {
     onStop: onRecorderStop,
   })
 
-  // Host: Mixed recorder (records all streams combined)
-  const { 
-    mixerReady,
-    isRecording: isHostRecording, 
-    elapsedSeconds: hostSeconds, 
-    start: startHostRecorder, 
-    stop: stopHostRecorder,
-    changeLayout,
-    currentLayout,
-  } = useMixedRecorder({
+  const mixerParticipants = useMemo(() => {
+    const participants = new Map<string, MixerParticipant>()
+    if (localStream) {
+      participants.set(participantId, { stream: localStream, name: localDisplayName, subtitle: studio.hostSubtitle })
+    }
+    if (secondStream) {
+      participants.set(secondParticipantId, {
+        stream: secondStream,
+        name: studio.secondName,
+        subtitle: studio.secondSubtitle,
+      })
+    }
+    if (remoteParticipant) {
+      const { user, stream } = remoteParticipant
+      participants.set(user.participantId, {
+        stream,
+        name: styleDisplayName(user.name, user.nameStyle),
+        subtitle: studio.guestSubtitle,
+      })
+    }
+    return participants
+  }, [
+    localDisplayName,
     localStream,
-    remoteStreams: remoteStreamsMap,
-    localParticipantId: participantId,
-    localParticipantName: participantName,
+    participantId,
+    remoteParticipant,
+    secondParticipantId,
+    secondStream,
+    studio.guestSubtitle,
+    studio.hostSubtitle,
+    studio.secondName,
+    studio.secondSubtitle,
+  ])
+
+  const focusId = {
+    auto: null,
+    host: participantId,
+    second: secondParticipantId,
+    guest: remoteParticipant?.user.participantId ?? null,
+  }[studio.focus]
+
+  const mixerSettings = useMemo<MixerSettings>(
+    () => ({
+      resolution: studio.resolution,
+      focusId,
+      layout: studio.layout,
+      showNames: studio.showNames,
+      title: studio.showTitle ? studio.title : '',
+    }),
+    [focusId, studio.resolution, studio.layout, studio.showNames, studio.showTitle, studio.title],
+  )
+
+  // Host: Mixed recorder (records everyone in one video)
+  const {
+    previewCanvas,
+    isRecording: isHostRecording,
+    elapsedSeconds: hostSeconds,
+    start: startHostRecorder,
+    stop: stopHostRecorder,
+  } = useMixedRecorder({
     isHost: role === 'host',
-    layout: mixerLayout,
-    onChunk: handleRecorderChunk,
-    onStop: onRecorderStop,
+    participants: mixerParticipants,
+    settings: mixerSettings,
+    onChunk: async (chunk) => {
+      if (studio.saveLocalCopy) {
+        addToLocalCopy(chunk)
+      }
+      await handleRecorderChunk(chunk)
+    },
+    onStop: async () => {
+      saveLocalCopy(studio.title)
+      await onRecorderStop()
+    },
   })
 
   const isRecording = role === 'host' ? isHostRecording : isGuestRecording
@@ -323,13 +424,8 @@ function RoomStudio() {
     },
   })
 
-  // Update remote stream mapping when remote stream changes
   useEffect(() => {
-    setRemoteStreamsMap(
-      remoteUser && remoteStream
-        ? new Map([[remoteUser.participantId, { stream: remoteStream, name: remoteUser.name }]])
-        : new Map(),
-    )
+    setRemoteParticipant(remoteUser && remoteStream ? { user: remoteUser, stream: remoteStream } : null)
   }, [remoteUser, remoteStream])
 
   const ensureRoomExists = useCallback(async () => {
@@ -399,19 +495,41 @@ function RoomStudio() {
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!queueRef.current?.hasPendingChunks()) {
+      if (!isRecording && !queueRef.current?.hasPendingChunks()) {
         return
       }
 
       event.preventDefault()
-      event.returnValue = 'Uploads are still pending.'
+      event.returnValue = 'Your recording is not finished uploading.'
     }
 
     window.addEventListener('beforeunload', beforeUnload)
     return () => {
       window.removeEventListener('beforeunload', beforeUnload)
     }
-  }, [])
+  }, [isRecording])
+
+  // Links inside the app do not reload the page, so the browser's own warning misses them
+  useEffect(() => {
+    const onLinkClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest('a') : null
+      const isBusy = isRecording || queueRef.current?.hasPendingChunks()
+      if (!link || !isBusy || link.hasAttribute('download') || link.target === '_blank') {
+        return
+      }
+
+      const message = isRecording
+        ? 'You are still recording. Leave this page and end the recording?'
+        : 'Your recording is still uploading. Leave this page anyway?'
+      if (!window.confirm(message)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+
+    document.addEventListener('click', onLinkClick, true)
+    return () => document.removeEventListener('click', onLinkClick, true)
+  }, [isRecording])
 
   useEffect(() => {
     if (status !== 'uploading' || isRecording || !sessionId || isFinalizing) {
@@ -448,6 +566,7 @@ function RoomStudio() {
         roomId,
         hostParticipantId: participantId,
         hostName: participantName,
+        title: studio.title.trim() || undefined,
       })
 
       const nextSessionId = response.session.id
@@ -479,6 +598,7 @@ function RoomStudio() {
       // For mixed recording, no need to emit to guests to start recording
       // Host records mixed stream only
 
+      resetLocalCopy()
       setStatus('recording')
       await startRecorder()
     } catch (error) {
@@ -514,10 +634,6 @@ function RoomStudio() {
     }
   }, [remoteUser])
 
-  const localDisplayName = useMemo(
-    () => styleDisplayName(participantName, participantNameStyle),
-    [participantName, participantNameStyle],
-  )
   const remoteDisplayName = useMemo(() => {
     if (!remoteUser) {
       return 'Waiting for guest...'
@@ -646,7 +762,7 @@ function RoomStudio() {
 
           {role === 'host' ? (
             <>
-              <Button onClick={() => void startRecordingAsHost()} disabled={!joined || isRecording}>
+              <Button onClick={() => void startRecordingAsHost()} disabled={!joined || isRecording || isFinalizing || status === 'uploading'}>
                 Start Mixed Recording
               </Button>
               <Button variant="danger" onClick={stopRecordingAsHost} disabled={!isRecording}>
@@ -667,23 +783,6 @@ function RoomStudio() {
               >
                 {isTeleprompterEnabled ? 'Disable Teleprompter' : 'Enable Teleprompter'}
               </Button>
-
-              {isRecording && (
-                <div className="flex gap-2">
-                  <select
-                    value={mixerLayout}
-                    onChange={(e) => {
-                      setMixerLayout(e.target.value as StreamMixerLayout)
-                      changeLayout(e.target.value as StreamMixerLayout)
-                    }}
-                    className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-white border border-white/10"
-                  >
-                    <option value="side-by-side">Side-by-side layout</option>
-                    <option value="grid">Grid layout</option>
-                    <option value="speaker-focus">Speaker focus</option>
-                  </select>
-                </div>
-              )}
             </>
           ) : (
             <p className="text-sm text-slate-400">Waiting for host to start recording...</p>
@@ -724,6 +823,24 @@ function RoomStudio() {
           </p>
         </div>
 
+        {status === 'uploading' && !isRecording ? (
+          <p role="status" className="mt-3 text-sm text-amber-200">
+            {queueState.pendingChunks > 0
+              ? `Uploading your recording: ${queueState.pendingChunks} ${queueState.pendingChunks === 1 ? 'piece' : 'pieces'} left (${Math.ceil(queueState.pendingBytes / 1_000_000)} MB). Keep this tab open.`
+              : 'Finishing your recording. Keep this tab open.'}
+            {queueState.retrying && queueState.lastError ? ` Trying again: ${queueState.lastError}` : ''}
+          </p>
+        ) : null}
+
+        {localCopy ? (
+          <p className="mt-3 text-sm text-slate-300">
+            A copy was sent to this computer&apos;s downloads.{' '}
+            <a href={localCopy.url} download={localCopy.fileName}>
+              Download it again
+            </a>
+          </p>
+        ) : null}
+
         {roomError ? <p className="mt-3 text-sm text-rose-300">{roomError}</p> : null}
         {mediaError ? <p className="mt-3 text-sm text-rose-300">{mediaError}</p> : null}
         {joinError ? <p className="mt-3 text-sm text-rose-300">{joinError}</p> : null}
@@ -751,6 +868,50 @@ function RoomStudio() {
           ) : null}
         </div>
       </article>
+
+      {role === 'host' ? (
+        <RecordingPreview
+          canvas={previewCanvas}
+          settings={studio}
+          onChange={handleStudioChange}
+          isRecording={isRecording}
+          cameras={cameras}
+          mainCameraId={mainCameraId}
+          onMainCameraChange={(cameraId) => changeDevices({ cameraId })}
+          microphones={microphones}
+          microphoneId={microphoneId}
+          onMicrophoneChange={(nextMicrophoneId) => changeDevices({ microphoneId: nextMicrophoneId })}
+          localStream={localStream}
+          guestStream={remoteStream}
+          areMainDevicesLocked={joined || isRecording}
+          secondCameraId={secondCamera.deviceId}
+          secondCameraError={secondCamera.error}
+          onSecondCameraChange={(deviceId) => {
+            void secondCamera.select(deviceId)
+            if (!deviceId && studio.focus === 'second') {
+              handleStudioChange({ focus: 'auto' })
+            }
+          }}
+        />
+      ) : (
+        <article className="grid gap-4 rounded-2xl border border-white/10 bg-slate-900/70 p-5 shadow-glass sm:grid-cols-3">
+          <DeviceSelect
+            label="Microphone"
+            devices={microphones}
+            value={microphoneId}
+            disabled={joined || joinPendingApproval}
+            onChange={(nextMicrophoneId) => changeDevices({ microphoneId: nextMicrophoneId })}
+          />
+          <DeviceSelect
+            label="Camera"
+            devices={cameras}
+            value={mainCameraId}
+            disabled={joined || joinPendingApproval}
+            onChange={(cameraId) => changeDevices({ cameraId })}
+          />
+          <SoundMeter label="Your microphone" stream={localStream} />
+        </article>
+      )}
 
       <section className="grid gap-4 lg:grid-cols-2">
         <VideoTile title={`${localDisplayName} (local)`} stream={localStream} muted />
@@ -781,7 +942,13 @@ function RoomStudio() {
       </div>
 
       <div className="flex justify-end">
-        <Button variant="secondary" onClick={stopMedia}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            stopMedia()
+            void secondCamera.select('')
+          }}
+        >
           Turn off camera/mic
         </Button>
       </div>

@@ -31,10 +31,12 @@ export type WriteCombinedTrackInput = {
   participantId: string
   trackType: string
   extension: string
-  chunks: Buffer[]
+  /** Saved chunk paths, in order */
+  chunkPaths: string[]
 }
 
 export type WriteCombinedTrackResult = {
+  sizeBytes: number
   absolutePath: string
   relativePath: string
 }
@@ -43,8 +45,8 @@ export interface RecordingStorageAdapter {
   saveChunk(input: SaveChunkInput): Promise<SaveChunkResult>
   writeManifest(input: WriteManifestInput): Promise<WriteManifestResult>
   writeCombinedTrack(input: WriteCombinedTrackInput): Promise<WriteCombinedTrackResult>
-  readRelativeFile(relativePath: string): Promise<Buffer>
   deleteRelativeFile(relativePath: string): Promise<void>
+  deleteSessionFiles(input: { roomCode: string; sessionId: string }): Promise<void>
 }
 
 // TODO: Add S3 adapter implementation with multipart uploads and resumable chunk commits.

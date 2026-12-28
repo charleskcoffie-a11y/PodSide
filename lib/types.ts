@@ -41,6 +41,7 @@ export type ChunkUploadPayload = {
 export type SessionSummary = {
   id: string
   roomId: string
+  title: string | null
   status: string
   startedAt: string | null
   endedAt: string | null
@@ -68,6 +69,7 @@ export type SessionSummary = {
 export type SessionDetail = {
   id: string
   roomId: string
+  title: string | null
   status: string
   startedAt: string | null
   endedAt: string | null

@@ -1,13 +1,14 @@
 'use client'
 
 import Link from 'next/link'
-import { useParams } from 'next/navigation'
+import { useParams, useRouter } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { getSession } from '@/lib/api-client'
 import { HostGate } from '@/components/auth/host-gate'
+import { DeleteRecordingButton } from '@/components/recordings/delete-recording-button'
 import { appConfig } from '@/lib/config'
 import type { SessionDetail } from '@/lib/types'
-import { formatDateTime } from '@/lib/utils'
+import { formatDateTime, recordingName } from '@/lib/utils'
 
 const toRecordingUrl = (filePath: string) =>
   filePath.startsWith('http://') || filePath.startsWith('https://')
@@ -15,6 +16,7 @@ const toRecordingUrl = (filePath: string) =>
     : `${appConfig.serverUrl}/recordings/${filePath}`
 
 function SessionDetails() {
+  const router = useRouter()
   const params = useParams<{ sessionId: string }>()
   const sessionId = useMemo(() => params.sessionId, [params.sessionId])
 
@@ -55,12 +57,19 @@ function SessionDetails() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p className="text-sm uppercase tracking-wide text-brand-300">Room {session.roomId}</p>
-            <h2 className="text-xl font-semibold text-white">Session {session.id}</h2>
+            <h2 className="text-xl font-semibold text-white">{recordingName(session)}</h2>
           </div>
 
-          <Link href="/recordings" className="rounded-xl bg-slate-800 px-3 py-2 text-sm text-white hover:bg-slate-700">
-            Back to recordings
-          </Link>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Link href="/recordings" className="rounded-xl bg-slate-800 px-3 py-2 text-sm text-white hover:bg-slate-700">
+              Back to recordings
+            </Link>
+            <DeleteRecordingButton
+              sessionId={session.id}
+              name={recordingName(session)}
+              onDeleted={() => router.push('/recordings')}
+            />
+          </div>
         </div>
 
         <div className="mt-3 grid gap-2 text-sm text-slate-300 sm:grid-cols-2 lg:grid-cols-4">
@@ -97,7 +106,6 @@ function SessionDetails() {
                     <p className="text-sm font-medium text-slate-200">
                       {track.trackType} · {track.status}
                     </p>
-                    <p className="text-xs text-slate-400">Chunks: {track.chunks.length}</p>
                   </div>
 
                   {track.finalFilePath ? (
@@ -116,21 +124,23 @@ function SessionDetails() {
                     <p className="mt-2 text-sm text-slate-500">Final raw file not generated yet.</p>
                   )}
 
-                  <details className="mt-3 rounded-lg border border-white/10 bg-slate-900/60 p-3 text-sm text-slate-300">
-                    <summary className="cursor-pointer font-medium text-slate-200">Uploaded chunks</summary>
-                    <ul className="mt-2 space-y-1">
-                      {track.chunks.map((chunk) => (
-                        <li key={chunk.id} className="flex flex-wrap items-center justify-between gap-2">
-                          <span>
-                            Seq {chunk.sequenceNumber} · {Math.round(chunk.sizeBytes / 1024)} KB
-                          </span>
-                          <a href={toRecordingUrl(chunk.filePath)} target="_blank" rel="noreferrer">
-                            Download chunk
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
+                  {track.chunks.length > 0 ? (
+                    <details className="mt-3 rounded-lg border border-white/10 bg-slate-900/60 p-3 text-sm text-slate-300">
+                      <summary className="cursor-pointer font-medium text-slate-200">Uploaded chunks</summary>
+                      <ul className="mt-2 space-y-1">
+                        {track.chunks.map((chunk) => (
+                          <li key={chunk.id} className="flex flex-wrap items-center justify-between gap-2">
+                            <span>
+                              Seq {chunk.sequenceNumber} · {Math.round(chunk.sizeBytes / 1024)} KB
+                            </span>
+                            <a href={toRecordingUrl(chunk.filePath)} target="_blank" rel="noreferrer">
+                              Download chunk
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
                 </section>
               ))}
             </div>

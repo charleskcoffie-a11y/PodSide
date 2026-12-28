@@ -151,10 +151,7 @@ export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => 
           trackType,
         },
       },
-      update: {
-        status: 'UPLOADING',
-        mimeType: parsed.data.mimeType ?? req.file.mimetype,
-      },
+      update: {},
       create: {
         sessionId: session.id,
         participantId: participant.id,
@@ -164,6 +161,12 @@ export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => 
         status: 'UPLOADING',
       },
     })
+
+    // The final file is already made, so this is a repeat of a piece it contains
+    if (track.uploadCompleted) {
+      res.json({ ok: true, alreadyFinished: true })
+      return
+    }
 
     const existingChunk = await prisma.chunk.findUnique({
       where: {
@@ -292,6 +295,13 @@ export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => 
       return
     }
 
+    // Asked again after finishing, for example because the first reply got lost
+    if (track.uploadCompleted && track.finalFilePath) {
+      const manifestPath = await writeSessionManifest(prisma, storageAdapter, sessionId)
+      res.json({ ok: true, manifestPath, sessionStatus: 'COMPLETED', finalFilePath: track.finalFilePath })
+      return
+    }
+
     const orderedChunks = await prisma.chunk.findMany({
       where: { trackId: track.id },
       orderBy: { sequenceNumber: 'asc' },
@@ -302,20 +312,22 @@ export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => 
       return
     }
 
-    const combinedBuffers = await Promise.all(
-      orderedChunks.map((chunk: (typeof orderedChunks)[number]) =>
-        storageAdapter.readRelativeFile(chunk.filePath),
-      ),
-    )
-
     const combinedTrackWrite = await storageAdapter.writeCombinedTrack({
       roomCode,
       sessionId,
       participantId: participantExternalId,
       trackType,
       extension: extensionFromMimeType(track.mimeType),
-      chunks: combinedBuffers,
+      chunkPaths: orderedChunks.map((chunk: (typeof orderedChunks)[number]) => chunk.filePath),
     })
+
+    const uploadedBytes = orderedChunks.reduce(
+      (sum: number, chunk: (typeof orderedChunks)[number]) => sum + chunk.sizeBytes,
+      0,
+    )
+    if (combinedTrackWrite.sizeBytes !== uploadedBytes) {
+      throw new Error(`Final file for track ${track.id} is incomplete. The uploaded pieces were kept.`)
+    }
 
     await prisma.track.update({
       where: { id: track.id },
@@ -326,6 +338,16 @@ export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => 
         finalFilePath: combinedTrackWrite.relativePath,
       },
     })
+
+    // The final file holds everything, so the pieces would only take up the same space again
+    try {
+      for (const chunk of orderedChunks) {
+        await storageAdapter.deleteRelativeFile(chunk.filePath)
+      }
+      await prisma.chunk.deleteMany({ where: { trackId: track.id } })
+    } catch (error) {
+      console.error('Could not remove uploaded pieces. The recording itself is safe.', error)
+    }
 
     const incompleteTracks = await prisma.track.count({
       where: {

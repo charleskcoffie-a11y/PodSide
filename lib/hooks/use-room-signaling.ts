@@ -92,6 +92,18 @@ export const useRoomSignaling = ({
 
       peer.onconnectionstatechange = () => {
         const state = peer.connectionState
+        if (state === 'connected') {
+          // Allow enough bandwidth for 1080p. The browser still lowers it on a slow connection.
+          peer.getSenders().forEach((sender) => {
+            const parameters = sender.getParameters()
+            if (sender.track?.kind === 'video' && parameters.encodings?.[0]) {
+              parameters.encodings[0].maxBitrate = 6_000_000
+              void sender.setParameters(parameters).catch(() => {
+                // The browser's own limit still works
+              })
+            }
+          })
+        }
         if (state === 'failed' || state === 'disconnected' || state === 'closed') {
           setRemoteStream(null)
         }

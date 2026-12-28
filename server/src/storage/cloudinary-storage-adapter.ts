@@ -118,7 +118,8 @@ export class CloudinaryStorageAdapter implements RecordingStorageAdapter {
     )
 
     const format = stripLeadingDot(input.extension)
-    const uploadResult = await this.uploadBuffer(Buffer.concat(input.chunks), {
+    const chunks = await Promise.all(input.chunkPaths.map((chunkPath) => this.readFile(chunkPath)))
+    const uploadResult = await this.uploadBuffer(Buffer.concat(chunks), {
       resource_type: 'raw',
       public_id: publicId,
       overwrite: true,
@@ -127,12 +128,13 @@ export class CloudinaryStorageAdapter implements RecordingStorageAdapter {
     })
 
     return {
+      sizeBytes: uploadResult.bytes,
       absolutePath: uploadResult.secure_url,
       relativePath: uploadResult.secure_url,
     }
   }
 
-  async readRelativeFile(relativePath: string): Promise<Buffer> {
+  private async readFile(relativePath: string): Promise<Buffer> {
     const response = await fetch(relativePath)
     if (!response.ok) {
       throw new Error(`Failed to fetch cloud recording chunk: ${response.status}`)
@@ -154,6 +156,15 @@ export class CloudinaryStorageAdapter implements RecordingStorageAdapter {
       })
     } catch {
       // noop for MVP: stale cloud chunks are acceptable when replacement delete fails
+    }
+  }
+
+  async deleteSessionFiles({ roomCode, sessionId }: { roomCode: string; sessionId: string }): Promise<void> {
+    const prefix = `${this.buildPublicId(roomCode, sessionId)}/`
+    let isPartial = true
+    while (isPartial) {
+      const result = await cloudinary.api.delete_resources_by_prefix(prefix, { resource_type: 'raw', invalidate: true })
+      isPartial = Boolean(result.partial)
     }
   }
 }

@@ -7,10 +7,25 @@ import {
   type PersistedChunkRecord,
 } from './indexeddb'
 
+const UPLOAD_TIMEOUT_MS = 180_000
+
+/** Errors that trying again cannot fix, such as a deleted recording */
+class PermanentUploadError extends Error {}
+
+/** The saved copy only matters after a refresh, so a full disk must not stop the upload itself. */
+const tryPersist = async (record: PersistedChunkRecord) => {
+  try {
+    await persistChunkRecord(record)
+  } catch (error) {
+    console.warn('Could not save a recording piece on this computer. It is still being uploaded.', error)
+  }
+}
+
 const wait = (delayMs: number) => new Promise((resolve) => setTimeout(resolve, delayMs))
 
 export type QueueState = {
   pendingChunks: number
+  pendingBytes: number
   uploadedChunks: number
   failedChunks: number
   retrying: boolean
@@ -43,8 +58,10 @@ export class ChunkUploadQueue {
   private processing = false
   private pendingAdds = 0
   private paused = false
+  private permanentError: PermanentUploadError | null = null
   private state: QueueState = {
     pendingChunks: 0,
+    pendingBytes: 0,
     uploadedChunks: 0,
     failedChunks: 0,
     retrying: false,
@@ -54,16 +71,25 @@ export class ChunkUploadQueue {
   constructor(private readonly options: QueueOptions) {}
 
   async hydrate() {
-    const records = await listChunkRecords({
+    // Counted so nothing is finished before leftover pieces have been found
+    this.pendingAdds += 1
+    try {
+      this.queue = await this.loadRecords()
+    } finally {
+      this.pendingAdds -= 1
+    }
+
+    this.updatePendingState()
+    this.kick()
+  }
+
+  private loadRecords() {
+    return listChunkRecords({
       roomId: this.options.roomId,
       sessionId: this.options.sessionId,
       participantId: this.options.participantId,
       trackType: this.options.trackType,
     })
-
-    this.queue = records
-    this.updatePendingState()
-    this.kick()
   }
 
   getState() {
@@ -105,7 +131,7 @@ export class ChunkUploadQueue {
     // Counted so flushAndWait cannot finish while the last chunk is still being saved.
     this.pendingAdds += 1
     try {
-      await persistChunkRecord(record)
+      await tryPersist(record)
       this.queue.push(record)
     } finally {
       this.pendingAdds -= 1
@@ -116,12 +142,11 @@ export class ChunkUploadQueue {
     this.kick()
   }
 
-  async flushAndWait(timeoutMs = 300000) {
-    const startedAt = Date.now()
-
+  /** Waits as long as it takes: a long recording on a slow connection can need hours. */
+  async flushAndWait() {
     while (this.hasPendingChunks()) {
-      if (Date.now() - startedAt > timeoutMs) {
-        return false
+      if (this.permanentError) {
+        throw this.permanentError
       }
 
       if (!this.paused && navigator.onLine) {
@@ -130,21 +155,20 @@ export class ChunkUploadQueue {
 
       await wait(250)
     }
-
-    return true
   }
 
   private emit() {
-    this.options.onStateChange?.(this.state)
+    this.options.onStateChange?.({ ...this.state })
   }
 
   private updatePendingState() {
     this.state.pendingChunks = this.queue.length
+    this.state.pendingBytes = this.queue.reduce((sum, record) => sum + record.chunkBlob.size, 0)
     this.emit()
   }
 
   private async kick() {
-    if (this.processing || this.paused || !navigator.onLine) {
+    if (this.processing || this.paused || this.permanentError || !navigator.onLine) {
       return
     }
 
@@ -160,7 +184,9 @@ export class ChunkUploadQueue {
         }
 
         this.queue.shift()
-        await deleteChunkRecord(current.id)
+        await deleteChunkRecord(current.id).catch(() => {
+          // Sent again after a refresh at worst
+        })
         this.state.uploadedChunks += 1
         this.state.retrying = false
         this.state.lastError = null
@@ -188,26 +214,35 @@ export class ChunkUploadQueue {
         formData.append('sequenceNumber', String(record.sequenceNumber))
         formData.append('timestamp', String(record.timestamp))
         formData.append('mimeType', record.mimeType)
+        // If an earlier try arrived but its reply got lost, send the same piece again
+        formData.append('replaceExisting', 'true')
 
         const response = await hostFetch(`${this.options.serverUrl}/api/uploads/chunk`, {
           method: 'POST',
           body: formData,
+          signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
         })
 
         if (!response.ok) {
-          throw new Error(await parseErrorMessage(response))
+          const message = await parseErrorMessage(response)
+          throw [400, 404, 413].includes(response.status) ? new PermanentUploadError(message) : new Error(message)
         }
 
         return true
       } catch (error) {
         attempts += 1
         record.attempts = attempts
-        await persistChunkRecord(record)
+        await tryPersist(record)
 
         this.state.failedChunks += 1
         this.state.retrying = true
         this.state.lastError = error instanceof Error ? error.message : 'Upload error'
         this.emit()
+
+        if (error instanceof PermanentUploadError) {
+          this.permanentError = error
+          return false
+        }
 
         const delay = Math.min(1000 * 2 ** Math.min(attempts, 6), 30000)
         await wait(delay)
