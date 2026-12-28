@@ -40,6 +40,7 @@ const parseErrorMessage = async (response: Response) => {
 export class ChunkUploadQueue {
   private queue: PersistedChunkRecord[] = []
   private processing = false
+  private pendingAdds = 0
   private paused = false
   private state: QueueState = {
     pendingChunks: 0,
@@ -69,7 +70,7 @@ export class ChunkUploadQueue {
   }
 
   hasPendingChunks() {
-    return this.queue.length > 0 || this.processing
+    return this.queue.length > 0 || this.processing || this.pendingAdds > 0
   }
 
   pause() {
@@ -100,8 +101,14 @@ export class ChunkUploadQueue {
       createdAt: Date.now(),
     }
 
-    await persistChunkRecord(record)
-    this.queue.push(record)
+    // Counted so flushAndWait cannot finish while the last chunk is still being saved.
+    this.pendingAdds += 1
+    try {
+      await persistChunkRecord(record)
+      this.queue.push(record)
+    } finally {
+      this.pendingAdds -= 1
+    }
     this.queue.sort((first, second) => first.sequenceNumber - second.sequenceNumber)
 
     this.updatePendingState()
@@ -111,7 +118,7 @@ export class ChunkUploadQueue {
   async flushAndWait(timeoutMs = 300000) {
     const startedAt = Date.now()
 
-    while (this.processing || this.queue.length > 0) {
+    while (this.hasPendingChunks()) {
       if (Date.now() - startedAt > timeoutMs) {
         return false
       }

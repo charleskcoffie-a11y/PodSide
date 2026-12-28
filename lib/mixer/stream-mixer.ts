@@ -32,6 +32,7 @@ export class StreamMixer {
   private streams: Map<string, StreamInfo> = new Map()
   private videoElements: Map<string, HTMLVideoElement> = new Map()
   private animationFrameId: number | null = null
+  private audioDestination: MediaStreamAudioDestinationNode | null = null
   private outputAudioTrack: MediaStreamTrack | null = null
   private destinationStream: MediaStream | null = null
   private layout: StreamMixerLayout
@@ -101,10 +102,30 @@ export class StreamMixer {
 
       source.connect(gainNode)
       gainNode.connect(analyser)
-      gainNode.connect(this.audioContext.destination) // Send to destination for mixing
+      // Streams added mid-recording join the mix right away; the rest are connected in start().
+      if (this.audioDestination) {
+        gainNode.connect(this.audioDestination)
+      }
 
       this.gainNodes.set(participantId, gainNode)
       this.analyserNodes.set(participantId, analyser)
+    }
+  }
+
+  /**
+   * Match the mixer's streams to the given participants, without interrupting the output.
+   */
+  syncStreams(participants: Map<string, { stream: MediaStream; name: string }>): void {
+    for (const [participantId, info] of [...this.streams.entries()]) {
+      if (participants.get(participantId)?.stream !== info.stream) {
+        this.removeStream(participantId)
+      }
+    }
+
+    for (const [participantId, { stream, name }] of participants.entries()) {
+      if (!this.streams.has(participantId)) {
+        this.addStream(stream, participantId, name)
+      }
     }
   }
 
@@ -317,10 +338,10 @@ export class StreamMixer {
 
     // Create a destination that we can extract as a track
     const audioDestination = this.audioContext.createMediaStreamDestination()
+    this.audioDestination = audioDestination
 
-    // Reconnect all gain nodes to the new destination
+    // Connect all gain nodes, keeping their analysers for speaker detection
     for (const gainNode of this.gainNodes.values()) {
-      gainNode.disconnect()
       gainNode.connect(audioDestination)
     }
 

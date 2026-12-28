@@ -81,6 +81,10 @@ export default function RoomPage() {
     nameStyle: NameStyle
   } | null>(null)
 
+  // Browser-only values, filled in after load so the server and browser render the same page
+  const [origin, setOrigin] = useState('')
+  const [isOnline, setIsOnline] = useState(true)
+
   const queueRef = useRef<ChunkUploadQueue | null>(null)
   const hostSessionCompletedRef = useRef(false)
   const teleprompterScrollRef = useRef<HTMLDivElement | null>(null)
@@ -320,16 +324,11 @@ export default function RoomPage() {
 
   // Update remote stream mapping when remote stream changes
   useEffect(() => {
-    if (remoteUser && remoteStream) {
-      setRemoteStreamsMap((prev) => {
-        const next = new Map(prev)
-        next.set(remoteUser.participantId, {
-          stream: remoteStream,
-          name: remoteUser.name,
-        })
-        return next
-      })
-    }
+    setRemoteStreamsMap(
+      remoteUser && remoteStream
+        ? new Map([[remoteUser.participantId, { stream: remoteStream, name: remoteUser.name }]])
+        : new Map(),
+    )
   }, [remoteUser, remoteStream])
 
   const ensureRoomExists = useCallback(async () => {
@@ -376,8 +375,17 @@ export default function RoomPage() {
   }, [emitUploadProgress, participantId, roomId])
 
   useEffect(() => {
-    const onOnline = () => queueRef.current?.resume()
-    const onOffline = () => queueRef.current?.pause()
+    setOrigin(window.location.origin)
+    setIsOnline(navigator.onLine)
+
+    const onOnline = () => {
+      setIsOnline(true)
+      queueRef.current?.resume()
+    }
+    const onOffline = () => {
+      setIsOnline(false)
+      queueRef.current?.pause()
+    }
 
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
@@ -527,7 +535,6 @@ export default function RoomPage() {
   }
 
   const remoteProgress = remoteUser ? uploadProgressMap[remoteUser.participantId] ?? null : null
-  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine
 
   return (
     <section className="space-y-4">
@@ -725,9 +732,7 @@ export default function RoomPage() {
           <p className="font-semibold text-slate-200">Add guest to this room</p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <p className="min-w-0 flex-1 break-all text-brand-300">
-              {typeof window !== 'undefined'
-                ? `${window.location.origin}/join?roomId=${encodeURIComponent(roomId)}`
-                : `/join?roomId=${encodeURIComponent(roomId)}`}
+              {`${origin}/join?roomId=${encodeURIComponent(roomId)}`}
             </p>
             <Button
               type="button"

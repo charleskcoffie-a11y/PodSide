@@ -32,6 +32,10 @@ const selectSupportedMimeType = () => {
 }
 
 export const useChunkedRecorder = ({ onChunk, onStop }: RecorderCallbacks) => {
+  // The recorder outlives many renders, so its events must reach the latest callbacks.
+  const callbacksRef = useRef({ onChunk, onStop })
+  callbacksRef.current = { onChunk, onStop }
+
   const recorderRef = useRef<MediaRecorder | null>(null)
   const sequenceRef = useRef(1)
   const startedAtRef = useRef(0)
@@ -72,13 +76,13 @@ export const useChunkedRecorder = ({ onChunk, onStop }: RecorderCallbacks) => {
         }
 
         sequenceRef.current += 1
-        void onChunk(payload)
+        void callbacksRef.current.onChunk(payload)
       }
 
       recorder.onstop = () => {
         clearTimer()
         setIsRecording(false)
-        void onStop?.()
+        void callbacksRef.current.onStop?.()
       }
 
       recorder.start(chunkIntervalMs)
@@ -89,7 +93,7 @@ export const useChunkedRecorder = ({ onChunk, onStop }: RecorderCallbacks) => {
         setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000))
       }, 1000)
     },
-    [onChunk, onStop],
+    [],
   )
 
   const stop = useCallback(() => {
