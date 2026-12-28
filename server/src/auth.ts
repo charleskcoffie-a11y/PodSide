@@ -1,36 +1,81 @@
-import { createHmac, scryptSync, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import type { Admin } from '@prisma/client'
 import type { RequestHandler } from 'express'
-import { appConfig } from './config.js'
+import { prisma } from './db/prisma.js'
 
-export const MIN_PASSWORD_LENGTH = 12
 const LOGIN_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000
 const FILE_LINK_LIFETIME_MS = 12 * 60 * 60 * 1000
+const SETUP_WINDOW_MS = 60 * 60 * 1000
 
-export const isLoginConfigured = appConfig.hostPassword.length >= MIN_PASSWORD_LENGTH
+// First-time login. It only opens the setup screen, and only for an hour after the server starts.
+const INITIAL_USERNAME = 'admin'
+const INITIAL_PASSWORD = 'admin'
+const setupClosesAt = Date.now() + SETUP_WINDOW_MS
 
-// The signing key comes from the password, so changing the password logs everyone out.
-const deriveKey = (password: string) => scryptSync(password, 'podside-host-auth-v1', 32)
-const signingKey = isLoginConfigured ? deriveKey(appConfig.hostPassword) : null
+let admin: Admin | null = null
 
-const sign = (purpose: 'login' | 'file', value: string) =>
-  createHmac('sha256', signingKey as Buffer).update(`${purpose}:${value}`).digest('base64url')
+/** Must finish before the server accepts requests. */
+export const loadAdmin = async () => {
+  admin = await prisma.admin.findUnique({ where: { id: 'admin' } })
+}
 
-const verify = (purpose: 'login' | 'file', value: string, expiresAt: string, signature: string) => {
-  if (!signingKey || !/^\d{1,16}$/.test(expiresAt) || Number(expiresAt) < Date.now()) {
+export const isAdminSetUp = () => admin !== null
+export const isSetupOpen = () => admin === null && Date.now() < setupClosesAt
+export const isInitialLogin = (email: string, password: string) =>
+  email === INITIAL_USERNAME && password === INITIAL_PASSWORD
+
+const hashPassword = (password: string, salt: string) => scryptSync(password, salt, 32)
+
+/** Fails if an admin already exists, even when two setups arrive together. */
+export const createAdmin = async (email: string, password: string) => {
+  const passwordSalt = randomBytes(16).toString('base64url')
+  admin = await prisma.admin.create({
+    data: {
+      id: 'admin',
+      email,
+      passwordSalt,
+      passwordHash: hashPassword(password, passwordSalt).toString('base64url'),
+      signingSecret: randomBytes(32).toString('base64url'),
+    },
+  })
+}
+
+export const isAdminLogin = (email: string, password: string) => {
+  if (!admin) {
     return false
   }
 
-  const expected = Buffer.from(sign(purpose, value))
+  const passwordMatches = timingSafeEqual(
+    hashPassword(password, admin.passwordSalt),
+    Buffer.from(admin.passwordHash, 'base64url'),
+  )
+  return passwordMatches && email === admin.email
+}
+
+const sign = (secret: string, purpose: 'login' | 'file', value: string) =>
+  createHmac('sha256', secret).update(`${purpose}:${value}`).digest('base64url')
+
+const requireSecret = () => {
+  if (!admin) {
+    throw new Error('Admin login is not set up.')
+  }
+
+  return admin.signingSecret
+}
+
+const verify = (purpose: 'login' | 'file', value: string, expiresAt: string, signature: string) => {
+  if (!admin || !/^\d{1,16}$/.test(expiresAt) || Number(expiresAt) < Date.now()) {
+    return false
+  }
+
+  const expected = Buffer.from(sign(admin.signingSecret, purpose, value))
   const actual = Buffer.from(signature)
   return expected.length === actual.length && timingSafeEqual(expected, actual)
 }
 
-export const isHostPassword = (password: string) =>
-  signingKey !== null && timingSafeEqual(deriveKey(password), signingKey)
-
 export const createHostToken = () => {
   const expiresAt = String(Date.now() + LOGIN_LIFETIME_MS)
-  return `${expiresAt}.${sign('login', expiresAt)}`
+  return `${expiresAt}.${sign(requireSecret(), 'login', expiresAt)}`
 }
 
 export const isHostToken = (token: unknown) => {
@@ -62,7 +107,7 @@ export const toSignedFilePath = <T extends string | null>(filePath: T): T | stri
   }
 
   const expiresAt = String(Date.now() + FILE_LINK_LIFETIME_MS)
-  return `${filePath}?expires=${expiresAt}&signature=${sign('file', `${expiresAt}:${filePath}`)}`
+  return `${filePath}?expires=${expiresAt}&signature=${sign(requireSecret(), 'file', `${expiresAt}:${filePath}`)}`
 }
 
 export const requireSignedFile: RequestHandler = (req, res, next) => {

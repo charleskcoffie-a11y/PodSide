@@ -23,7 +23,6 @@ const parseStorageDriver = (raw: string | undefined) => {
 export const appConfig = {
   port: parseNumber(process.env.PORT, 4000),
   frontendOrigin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:3000',
-  hostPassword: process.env.HOST_PASSWORD ?? '',
   trustProxyHops: parseNumber(process.env.TRUST_PROXY_HOPS, 0),
   storageDriver: parseStorageDriver(process.env.RECORDING_STORAGE_DRIVER),
   recordingsDir: path.resolve(process.cwd(), process.env.RECORDINGS_DIR ?? 'server/recordings'),

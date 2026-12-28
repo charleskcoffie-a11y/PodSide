@@ -5,7 +5,7 @@ import path from 'node:path'
 import { createServer } from 'node:http'
 import { Server } from 'socket.io'
 import { appConfig } from './config.js'
-import { MIN_PASSWORD_LENGTH, isLoginConfigured, requireHost, requireSignedFile } from './auth.js'
+import { isAdminSetUp, loadAdmin, requireHost, requireSignedFile } from './auth.js'
 import authRouter from './routes/auth.js'
 import roomsRouter from './routes/rooms.js'
 import { createSessionsRouter } from './routes/sessions.js'
@@ -92,9 +92,16 @@ app.use((error: Error, _req: express.Request, res: express.Response, _next: expr
   res.status(500).json({ ok: false, error: 'Unexpected server error.' })
 })
 
+try {
+  await loadAdmin()
+} catch (error) {
+  console.error('Could not read the admin login. Is the database up to date? Run: npm run db:deploy')
+  throw error
+}
+
 httpServer.listen(appConfig.port, () => {
   console.log(`Podside server listening on http://localhost:${appConfig.port} using ${appConfig.storageDriver} storage`)
-  if (!isLoginConfigured) {
-    console.warn(`Host login is disabled: set HOST_PASSWORD to at least ${MIN_PASSWORD_LENGTH} characters.`)
+  if (!isAdminSetUp()) {
+    console.warn('No admin yet: log in with admin / admin within one hour to set your email and password.')
   }
 })

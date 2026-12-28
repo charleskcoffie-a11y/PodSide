@@ -16,12 +16,21 @@ const asJson = async <T>(response: Response): Promise<T> => {
   return (await response.json()) as T
 }
 
-export const login = async (password: string) =>
-  asJson<JsonResponse<{ token: string }>>(
+export const login = async (email: string, password: string) =>
+  asJson<JsonResponse<{ token?: string; setupRequired?: boolean }>>(
     await fetch(`${appConfig.serverUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ email, password }),
+    }),
+  )
+
+export const setUpAdmin = async (email: string, password: string) =>
+  asJson<JsonResponse<{ token: string }>>(
+    await fetch(`${appConfig.serverUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
     }),
   )
 

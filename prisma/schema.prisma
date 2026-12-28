@@ -129,3 +129,14 @@ model Chunk {
   @@index([trackId])
   @@unique([trackId, sequenceNumber])
 }
+
+// One row at most: the fixed id stops a second admin from being created
+model Admin {
+  id            String   @id @default("admin")
+  email         String
+  passwordHash  String
+  passwordSalt  String
+  signingSecret String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
