@@ -118,7 +118,8 @@ export class CloudinaryStorageAdapter implements RecordingStorageAdapter {
     )
 
     const format = stripLeadingDot(input.extension)
-    const uploadResult = await this.uploadBuffer(Buffer.concat(input.chunks), {
+    const chunks = await Promise.all(input.chunkPaths.map((chunkPath) => this.readFile(chunkPath)))
+    const uploadResult = await this.uploadBuffer(Buffer.concat(chunks), {
       resource_type: 'raw',
       public_id: publicId,
       overwrite: true,
@@ -132,7 +133,7 @@ export class CloudinaryStorageAdapter implements RecordingStorageAdapter {
     }
   }
 
-  async readRelativeFile(relativePath: string): Promise<Buffer> {
+  private async readFile(relativePath: string): Promise<Buffer> {
     const response = await fetch(relativePath)
     if (!response.ok) {
       throw new Error(`Failed to fetch cloud recording chunk: ${response.status}`)

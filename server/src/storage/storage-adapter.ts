@@ -31,7 +31,8 @@ export type WriteCombinedTrackInput = {
   participantId: string
   trackType: string
   extension: string
-  chunks: Buffer[]
+  /** Saved chunk paths, in order */
+  chunkPaths: string[]
 }
 
 export type WriteCombinedTrackResult = {
@@ -43,7 +44,6 @@ export interface RecordingStorageAdapter {
   saveChunk(input: SaveChunkInput): Promise<SaveChunkResult>
   writeManifest(input: WriteManifestInput): Promise<WriteManifestResult>
   writeCombinedTrack(input: WriteCombinedTrackInput): Promise<WriteCombinedTrackResult>
-  readRelativeFile(relativePath: string): Promise<Buffer>
   deleteRelativeFile(relativePath: string): Promise<void>
 }
 

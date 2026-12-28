@@ -302,19 +302,13 @@ export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => 
       return
     }
 
-    const combinedBuffers = await Promise.all(
-      orderedChunks.map((chunk: (typeof orderedChunks)[number]) =>
-        storageAdapter.readRelativeFile(chunk.filePath),
-      ),
-    )
-
     const combinedTrackWrite = await storageAdapter.writeCombinedTrack({
       roomCode,
       sessionId,
       participantId: participantExternalId,
       trackType,
       extension: extensionFromMimeType(track.mimeType),
-      chunks: combinedBuffers,
+      chunkPaths: orderedChunks.map((chunk: (typeof orderedChunks)[number]) => chunk.filePath),
     })
 
     await prisma.track.update({

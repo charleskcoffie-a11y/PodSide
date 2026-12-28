@@ -1,5 +1,7 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { sanitizeSegment } from '../utils/identifiers.js'
 import {
   type RecordingStorageAdapter,
@@ -68,17 +70,22 @@ export class LocalRecordingStorageAdapter implements RecordingStorageAdapter {
     await mkdir(folder, { recursive: true })
 
     const absolutePath = path.join(folder, `final-raw${input.extension}`)
-    await writeFile(absolutePath, Buffer.concat(input.chunks))
+    const partialPath = `${absolutePath}.partial`
+
+    // Copied piece by piece: a long recording can be larger than the server's memory
+    await rm(partialPath, { force: true })
+    for (const chunkPath of input.chunkPaths) {
+      await pipeline(
+        createReadStream(path.join(this.baseDirectory, chunkPath)),
+        createWriteStream(partialPath, { flags: 'a' }),
+      )
+    }
+    await rename(partialPath, absolutePath)
 
     return {
       absolutePath,
       relativePath: toPosix(path.relative(this.baseDirectory, absolutePath)),
     }
-  }
-
-  async readRelativeFile(relativePath: string): Promise<Buffer> {
-    const absolutePath = path.join(this.baseDirectory, relativePath)
-    return readFile(absolutePath)
   }
 
   async deleteRelativeFile(relativePath: string): Promise<void> {

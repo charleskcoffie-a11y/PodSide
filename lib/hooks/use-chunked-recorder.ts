@@ -51,13 +51,13 @@ export const useChunkedRecorder = ({ onChunk, onStop }: RecorderCallbacks) => {
   }
 
   const start = useCallback(
-    async (stream: MediaStream, chunkIntervalMs: number) => {
+    async (stream: MediaStream, chunkIntervalMs: number, videoBitsPerSecond?: number) => {
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         return
       }
 
       const mimeType = selectSupportedMimeType()
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond })
 
       sequenceRef.current = 1
       startedAtRef.current = Date.now()

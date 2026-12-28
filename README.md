@@ -42,6 +42,12 @@ prisma/
 - Host and guest get local/remote live WebRTC preview.
 - Host controls start/stop recording.
 - The host's browser records one mixed video of host and guest.
+- The host sees a live preview of exactly what is recorded, and can change it before or during recording:
+  - Records in 1080p (default, about 2.7 GB per hour) or 720p. The server keeps the uploaded pieces as well as the final file, so allow twice that.
+  - A second camera on the host's computer. Its picture is mixed in; sound comes from the main microphone.
+  - Layouts: side by side, framed, or speaker focus (switches to whoever is talking).
+  - A name banner with a role or title for each person, and an episode title. Each can be hidden.
+- A copy of the recording can also be saved to the host's computer when recording stops (on by default).
 - Recorder emits chunk uploads on configurable interval (`NEXT_PUBLIC_CHUNK_INTERVAL_MS`, default `4000`).
 - Chunk metadata includes room/session/participant/track/sequence/timestamp.
 - Upload queue retries with exponential backoff and persists queue records in IndexedDB.

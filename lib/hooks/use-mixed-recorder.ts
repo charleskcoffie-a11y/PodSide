@@ -1,124 +1,80 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { StreamMixer, type StreamMixerLayout } from '@/lib/mixer/stream-mixer'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { StreamMixer, recordingBitrates, type MixerParticipant, type MixerSettings } from '@/lib/mixer/stream-mixer'
 import { useChunkedRecorder, type RecorderChunk } from './use-chunked-recorder'
 
 export type UseMixedRecorderOptions = {
-  localStream: MediaStream | null
-  remoteStreams: Map<string, { stream: MediaStream; name: string }> // participantId -> {stream, name}
-  localParticipantId: string
-  localParticipantName: string
   isHost: boolean
-  layout?: StreamMixerLayout
-  onChunk?: (chunk: RecorderChunk) => Promise<void> | void
+  /** Everyone in the mix, in display order. Keep the same Map between changes. */
+  participants: Map<string, MixerParticipant>
+  settings: MixerSettings
+  onChunk: (chunk: RecorderChunk) => Promise<void> | void
   onStop?: () => Promise<void> | void
 }
 
-/**
- * Hook for mixing multiple participant streams and recording the combined output.
- * Only used on the host side.
- */
-export const useMixedRecorder = ({
-  localStream,
-  remoteStreams,
-  localParticipantId,
-  localParticipantName,
-  isHost,
-  layout = 'side-by-side',
-  onChunk,
-  onStop,
-}: UseMixedRecorderOptions) => {
+/** Mixes all participants into one video in the host's browser, for both the preview and the recording. */
+export const useMixedRecorder = ({ isHost, participants, settings, onChunk, onStop }: UseMixedRecorderOptions) => {
   const mixerRef = useRef<StreamMixer | null>(null)
-  const [currentLayout, setCurrentLayout] = useState<StreamMixerLayout>(layout)
+  const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null)
+  const latestRef = useRef({ participants, settings })
+  latestRef.current = { participants, settings }
 
-  // Use the standard chunked recorder for the mixed stream
-  const {
-    isRecording,
-    elapsedSeconds,
-    start: startChunkedRecorder,
-    stop: stopChunkedRecorder,
-  } = useChunkedRecorder({
-    onChunk: onChunk || (() => {}),
-    onStop: onStop,
+  const { isRecording, elapsedSeconds, start: startRecorder, stop: stopRecorder } = useChunkedRecorder({
+    onChunk,
+    onStop,
   })
 
-  const participants = useMemo(() => {
-    const next = new Map<string, { stream: MediaStream; name: string }>()
-    if (localStream) {
-      next.set(localParticipantId, { stream: localStream, name: localParticipantName })
+  const ensureMixer = useCallback(() => {
+    if (!mixerRef.current) {
+      mixerRef.current = new StreamMixer(latestRef.current.settings)
+      setPreviewCanvas(mixerRef.current.canvas)
     }
-    for (const [participantId, remote] of remoteStreams.entries()) {
-      next.set(participantId, remote)
-    }
-    return next
-  }, [localParticipantId, localParticipantName, localStream, remoteStreams])
-  const participantsRef = useRef(participants)
-  participantsRef.current = participants
 
-  // Guests may join or leave mid-recording: update the running mixer instead of replacing it
-  useEffect(() => {
-    mixerRef.current?.syncStreams(participants)
-  }, [participants])
-
-  const releaseMixer = useCallback(() => {
-    mixerRef.current?.stop()
-    mixerRef.current = null
+    mixerRef.current.syncParticipants(latestRef.current.participants)
+    return mixerRef.current
   }, [])
 
-  useEffect(() => releaseMixer, [releaseMixer])
+  // The preview starts with the first camera and stays until the host leaves the page
+  useEffect(() => {
+    if (isHost && (participants.size > 0 || mixerRef.current)) {
+      ensureMixer()
+    }
+  }, [ensureMixer, isHost, participants])
 
-  // Each recording gets its own mixer, so a second recording in the same room works
+  useEffect(() => {
+    mixerRef.current?.setSettings(settings)
+  }, [settings])
+
+  useEffect(
+    () => () => {
+      mixerRef.current?.dispose()
+      mixerRef.current = null
+    },
+    [],
+  )
+
   const start = useCallback(
     async (chunkIntervalMs: number) => {
       if (!isHost) {
         throw new Error('Only the host can record the mixed stream')
       }
 
-      releaseMixer()
-      const mixer = new StreamMixer({ layout: currentLayout })
-      mixerRef.current = mixer
-      mixer.syncStreams(participantsRef.current)
-
+      const mixer = ensureMixer()
       try {
-        await startChunkedRecorder(await mixer.start(), chunkIntervalMs)
+        await startRecorder(await mixer.startOutput(), chunkIntervalMs, recordingBitrates[latestRef.current.settings.resolution])
       } catch (error) {
-        releaseMixer()
+        mixer.stopOutput()
         throw error
       }
     },
-    [currentLayout, isHost, releaseMixer, startChunkedRecorder],
+    [ensureMixer, isHost, startRecorder],
   )
 
-  // Stop recording
   const stop = useCallback(() => {
-    stopChunkedRecorder()
-    releaseMixer()
-  }, [releaseMixer, stopChunkedRecorder])
+    stopRecorder()
+    mixerRef.current?.stopOutput()
+  }, [stopRecorder])
 
-  // Change layout at runtime
-  const changeLayout = useCallback((newLayout: StreamMixerLayout) => {
-    setCurrentLayout(newLayout)
-    if (mixerRef.current) {
-      mixerRef.current.setLayout(newLayout)
-    }
-  }, [])
-
-  // Get RTT from peer connection and set latency buffer
-  const setLatencyFromRTT = useCallback(async (rttMs: number) => {
-    if (mixerRef.current) {
-      await mixerRef.current.measureAndSetLatency(rttMs)
-    }
-  }, [])
-
-  return {
-    mixerReady: isHost,
-    isRecording,
-    elapsedSeconds,
-    start,
-    stop,
-    changeLayout,
-    currentLayout,
-    setLatencyFromRTT,
-  }
+  return { previewCanvas, isRecording, elapsedSeconds, start, stop }
 }
