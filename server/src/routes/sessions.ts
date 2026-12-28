@@ -6,10 +6,13 @@ import { writeSessionManifest } from '../utils/manifest.js'
 import { sanitizeSegment } from '../utils/identifiers.js'
 import type { RecordingStorageAdapter } from '../storage/storage-adapter.js'
 
+const titleSchema = z.string().trim().max(100).optional()
+const completeSessionSchema = z.object({ title: titleSchema })
 const startSessionSchema = z.object({
   roomId: z.string().min(1),
   hostParticipantId: z.string().min(1).optional(),
   hostName: z.string().min(1).optional(),
+  title: titleSchema,
 })
 
 export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) => {
@@ -55,6 +58,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
       sessions: sessions.map((session: (typeof sessions)[number]) => ({
         id: session.id,
         roomId: session.room.code,
+        title: session.title,
         status: session.status,
         startedAt: session.startedAt,
         endedAt: session.endedAt,
@@ -109,6 +113,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
       session: {
         id: session.id,
         roomId: session.room.code,
+        title: session.title,
         status: session.status,
         startedAt: session.startedAt,
         endedAt: session.endedAt,
@@ -161,6 +166,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
     const session = await prisma.session.create({
       data: {
         roomId: room.id,
+        title: parsed.data.title || null,
         status: 'RECORDING',
         startedAt: new Date(),
       },
@@ -190,7 +196,31 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
     })
   })
 
+  router.delete('/sessions/:sessionId', async (req, res) => {
+    const session = await prisma.session.findUnique({
+      where: { id: req.params.sessionId },
+      include: { room: true },
+    })
+
+    if (!session) {
+      res.status(404).json({ ok: false, error: 'Recording not found.' })
+      return
+    }
+
+    // Files first: if this fails, the recording stays in the list and can be deleted again
+    await storageAdapter.deleteSessionFiles({ roomCode: session.room.code, sessionId: session.id })
+    await prisma.session.delete({ where: { id: session.id } })
+    res.json({ ok: true })
+  })
+
   router.post('/sessions/:sessionId/complete', async (req, res) => {
+    const parsed = completeSessionSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: 'Invalid recording title.' })
+      return
+    }
+
+    const { title } = parsed.data
     const session = await prisma.session.findUnique({
       where: { id: req.params.sessionId },
       include: {
@@ -215,7 +245,9 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
     await prisma.session.update({
       where: { id: session.id },
       data: {
-        endedAt: new Date(),
+        // Set when the upload finished. Only fill it in if that did not happen.
+        endedAt: session.endedAt ?? new Date(),
+        title: title || undefined,
         status: nextStatus,
       },
     })

@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
+import { DeviceSelect, selectClass } from '@/components/room/device-select'
+import { SoundMeter } from '@/components/room/sound-meter'
 import type { MixerResolution, StreamMixerLayout } from '@/lib/mixer/stream-mixer'
 
 export type FocusChoice = 'auto' | 'host' | 'second' | 'guest'
@@ -33,15 +35,17 @@ type Props = {
   cameras: MediaDeviceInfo[]
   mainCameraId: string
   onMainCameraChange: (deviceId: string) => void
-  /** The main camera cannot change once the guest may be receiving it */
-  isMainCameraLocked: boolean
+  microphones: MediaDeviceInfo[]
+  microphoneId: string
+  onMicrophoneChange: (deviceId: string) => void
+  /** The main camera and microphone cannot change once the guest may be receiving them */
+  areMainDevicesLocked: boolean
   secondCameraId: string
   secondCameraError: string | null
   onSecondCameraChange: (deviceId: string) => void
+  localStream: MediaStream | null
+  guestStream: MediaStream | null
 }
-
-const selectClass =
-  'mt-2 w-full rounded-xl border border-white/10 bg-slate-900/80 px-3 py-2 text-sm text-slate-100 disabled:opacity-60'
 
 const focusChoices: { value: FocusChoice; label: string }[] = [
   { value: 'auto', label: 'Whoever is talking' },
@@ -58,7 +62,12 @@ export const RecordingPreview = ({
   cameras,
   mainCameraId,
   onMainCameraChange,
-  isMainCameraLocked,
+  microphones,
+  microphoneId,
+  onMicrophoneChange,
+  areMainDevicesLocked,
+  localStream,
+  guestStream,
   secondCameraId,
   secondCameraError,
   onSecondCameraChange,
@@ -93,13 +102,19 @@ export const RecordingPreview = ({
       </div>
 
       <div className="mt-3 grid gap-5 lg:grid-cols-[2fr_1fr]">
-        <div className="relative aspect-video self-start overflow-hidden rounded-xl bg-slate-950">
-          <div ref={frameRef} className="h-full w-full" />
-          {canvas ? null : (
-            <p className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-slate-400">
-              Enable your camera to see the preview.
-            </p>
-          )}
+        <div className="space-y-4 self-start">
+          <div className="relative aspect-video overflow-hidden rounded-xl bg-slate-950">
+            <div ref={frameRef} className="h-full w-full" />
+            {canvas ? null : (
+              <p className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm text-slate-400">
+                Enable your camera to see the preview.
+              </p>
+            )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <SoundMeter label="Your microphone" stream={localStream} />
+            <SoundMeter label="Guest's sound" stream={guestStream} />
+          </div>
         </div>
 
         <div className="space-y-4">
@@ -211,44 +226,29 @@ export const RecordingPreview = ({
         </div>
       </div>
 
-      <div className="mt-5 grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-3">
-        <label className="block">
-          Main camera
-          <select
-            aria-label="Main camera"
-            className={selectClass}
-            value={mainCameraId}
-            disabled={isMainCameraLocked || cameras.length === 0}
-            onChange={(event) => onMainCameraChange(event.target.value)}
-          >
-            {cameras.length === 0 ? <option value="">Enable your camera first</option> : null}
-            {cameras.map((camera, index) => (
-              <option key={camera.deviceId} value={camera.deviceId} disabled={camera.deviceId === secondCameraId}>
-                {camera.label || `Camera ${index + 1}`}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="block">
-          Second camera
-          <select
-            aria-label="Second camera"
-            className={selectClass}
-            value={secondCameraId}
-            disabled={cameras.length < 2}
-            onChange={(event) => onSecondCameraChange(event.target.value)}
-          >
-            <option value="">{cameras.length === 1 ? 'Connect another camera' : 'None'}</option>
-            {cameras
-              .filter((camera) => camera.deviceId !== mainCameraId)
-              .map((camera, index) => (
-                <option key={camera.deviceId} value={camera.deviceId}>
-                  {camera.label || `Camera ${index + 2}`}
-                </option>
-              ))}
-          </select>
-        </label>
+      <div className="mt-5 grid gap-4 border-t border-white/10 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+        <DeviceSelect
+          label="Microphone"
+          devices={microphones}
+          value={microphoneId}
+          disabled={areMainDevicesLocked}
+          onChange={onMicrophoneChange}
+        />
+        <DeviceSelect
+          label="Main camera"
+          devices={cameras.filter((camera) => camera.deviceId !== secondCameraId)}
+          value={mainCameraId}
+          disabled={areMainDevicesLocked}
+          onChange={onMainCameraChange}
+        />
+        <DeviceSelect
+          label="Second camera"
+          devices={cameras.filter((camera) => camera.deviceId !== mainCameraId)}
+          value={secondCameraId}
+          allowNone
+          emptyLabel={cameras.length === 1 ? 'Connect another camera' : 'None'}
+          onChange={onSecondCameraChange}
+        />
 
         <label className="block">
           Recording quality
@@ -265,8 +265,8 @@ export const RecordingPreview = ({
         </label>
       </div>
 
-      {isMainCameraLocked ? (
-        <p className="mt-2 text-xs text-slate-400">To change the main camera, stop recording and leave the room first.</p>
+      {areMainDevicesLocked ? (
+        <p className="mt-2 text-xs text-slate-400">To change the microphone or main camera, stop recording and leave the room first.</p>
       ) : null}
       {secondCameraError ? <p className="mt-2 text-sm text-rose-300">{secondCameraError}</p> : null}
     </article>

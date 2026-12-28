@@ -68,6 +68,7 @@ export const startSession = async (payload: {
   roomId: string
   hostParticipantId: string
   hostName: string
+  title?: string
 }) => {
   return asJson<
     JsonResponse<{
@@ -86,7 +87,12 @@ export const startSession = async (payload: {
   )
 }
 
-export const completeSession = async (sessionId: string) => {
+export const deleteSession = async (sessionId: string) =>
+  asJson<JsonResponse<object>>(
+    await hostFetch(`${appConfig.serverUrl}/api/sessions/${sessionId}`, { method: 'DELETE' }),
+  )
+
+export const completeSession = async (sessionId: string, title?: string) => {
   return asJson<
     JsonResponse<{
       session: {
@@ -100,7 +106,7 @@ export const completeSession = async (sessionId: string) => {
     await hostFetch(`${appConfig.serverUrl}/api/sessions/${sessionId}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ title }),
     }),
   )
 }

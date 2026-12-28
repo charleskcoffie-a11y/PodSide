@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { sanitizeSegment } from '../utils/identifiers.js'
@@ -83,6 +83,7 @@ export class LocalRecordingStorageAdapter implements RecordingStorageAdapter {
     await rename(partialPath, absolutePath)
 
     return {
+      sizeBytes: (await stat(absolutePath)).size,
       absolutePath,
       relativePath: toPosix(path.relative(this.baseDirectory, absolutePath)),
     }
@@ -91,5 +92,15 @@ export class LocalRecordingStorageAdapter implements RecordingStorageAdapter {
   async deleteRelativeFile(relativePath: string): Promise<void> {
     const absolutePath = path.join(this.baseDirectory, relativePath)
     await rm(absolutePath, { force: true })
+  }
+
+  async deleteSessionFiles({ roomCode, sessionId }: { roomCode: string; sessionId: string }): Promise<void> {
+    const folder = path.join(this.baseDirectory, sanitizeSegment(roomCode), sanitizeSegment(sessionId))
+    // Never remove anything above a single session's folder
+    if (path.relative(this.baseDirectory, folder).split(path.sep).length !== 2) {
+      throw new Error('Invalid recording folder.')
+    }
+
+    await rm(folder, { recursive: true, force: true })
   }
 }

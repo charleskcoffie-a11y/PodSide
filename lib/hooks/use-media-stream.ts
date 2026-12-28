@@ -15,10 +15,10 @@ export const useMediaStream = () => {
   const [error, setError] = useState<string | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
 
-  const requestMedia = useCallback(async (cameraId?: string) => {
+  const requestMedia = useCallback(async ({ cameraId, microphoneId }: { cameraId?: string; microphoneId?: string } = {}) => {
     try {
       const media = await navigator.mediaDevices.getUserMedia({
-        audio: true,
+        audio: microphoneId ? { deviceId: { exact: microphoneId } } : true,
         video: cameraConstraints(cameraId),
       })
 

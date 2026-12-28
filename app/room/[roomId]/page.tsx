@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
 import { HostGate } from '@/components/auth/host-gate'
 import { Button } from '@/components/ui/button'
+import { DeviceSelect } from '@/components/room/device-select'
+import { SoundMeter } from '@/components/room/sound-meter'
 import { StatusBadge } from '@/components/room/status-badge'
 import { VideoTile } from '@/components/room/video-tile'
 import { RecordingPreview, type StudioSettings } from '@/components/room/recording-preview'
@@ -17,7 +19,7 @@ import {
 } from '@/lib/api-client'
 import { useMediaStream } from '@/lib/hooks/use-media-stream'
 import { useChunkedRecorder } from '@/lib/hooks/use-chunked-recorder'
-import { useCameraList } from '@/lib/hooks/use-camera-list'
+import { useDevices } from '@/lib/hooks/use-devices'
 import { useLocalCopy } from '@/lib/hooks/use-local-copy'
 import { useMixedRecorder } from '@/lib/hooks/use-mixed-recorder'
 import { useSecondCamera } from '@/lib/hooks/use-second-camera'
@@ -31,6 +33,7 @@ const trackType = 'camera-mic'
 
 const defaultQueueState: QueueState = {
   pendingChunks: 0,
+  pendingBytes: 0,
   uploadedChunks: 0,
   failedChunks: 0,
   retrying: false,
@@ -112,8 +115,11 @@ function RoomStudio() {
 
   const { stream: localStream, error: mediaError, requestMedia, stopMedia } = useMediaStream()
   const secondCamera = useSecondCamera()
-  const cameras = useCameraList(localStream !== null)
+  const { cameras, microphones } = useDevices(localStream !== null)
   const mainCameraId = localStream?.getVideoTracks()[0]?.getSettings().deviceId ?? ''
+  const microphoneId = localStream?.getAudioTracks()[0]?.getSettings().deviceId ?? ''
+  const changeDevices = (changes: { cameraId?: string; microphoneId?: string }) =>
+    void requestMedia({ cameraId: mainCameraId, microphoneId, ...changes })
   const secondStream = secondCamera.stream
   const secondParticipantId = `${participantId}:second-camera`
 
@@ -147,13 +153,7 @@ function RoomStudio() {
     setFinalizationError(null)
 
     try {
-      const queue = queueRef.current
-      if (queue) {
-        const flushed = await queue.flushAndWait()
-        if (!flushed) {
-          throw new Error('Timed out waiting for pending chunk uploads.')
-        }
-      }
+      await queueRef.current?.flushAndWait()
 
       await finalizeTrackUpload({
         roomId,
@@ -163,7 +163,7 @@ function RoomStudio() {
       })
 
       if (role === 'host' && !hostSessionCompletedRef.current) {
-        await completeSession(sessionId)
+        await completeSession(sessionId, studio.title.trim() || undefined)
         hostSessionCompletedRef.current = true
       }
 
@@ -175,7 +175,7 @@ function RoomStudio() {
     } finally {
       setIsFinalizing(false)
     }
-  }, [isFinalizing, participantId, role, roomId, sessionId])
+  }, [isFinalizing, participantId, role, roomId, sessionId, studio.title])
 
   const handleRecorderChunk = useCallback(
     async ({ blob, sequenceNumber, timestamp, mimeType }: { blob: Blob; sequenceNumber: number; timestamp: number; mimeType: string }) => {
@@ -495,19 +495,41 @@ function RoomStudio() {
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if (!queueRef.current?.hasPendingChunks()) {
+      if (!isRecording && !queueRef.current?.hasPendingChunks()) {
         return
       }
 
       event.preventDefault()
-      event.returnValue = 'Uploads are still pending.'
+      event.returnValue = 'Your recording is not finished uploading.'
     }
 
     window.addEventListener('beforeunload', beforeUnload)
     return () => {
       window.removeEventListener('beforeunload', beforeUnload)
     }
-  }, [])
+  }, [isRecording])
+
+  // Links inside the app do not reload the page, so the browser's own warning misses them
+  useEffect(() => {
+    const onLinkClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest('a') : null
+      const isBusy = isRecording || queueRef.current?.hasPendingChunks()
+      if (!link || !isBusy || link.hasAttribute('download') || link.target === '_blank') {
+        return
+      }
+
+      const message = isRecording
+        ? 'You are still recording. Leave this page and end the recording?'
+        : 'Your recording is still uploading. Leave this page anyway?'
+      if (!window.confirm(message)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+
+    document.addEventListener('click', onLinkClick, true)
+    return () => document.removeEventListener('click', onLinkClick, true)
+  }, [isRecording])
 
   useEffect(() => {
     if (status !== 'uploading' || isRecording || !sessionId || isFinalizing) {
@@ -544,6 +566,7 @@ function RoomStudio() {
         roomId,
         hostParticipantId: participantId,
         hostName: participantName,
+        title: studio.title.trim() || undefined,
       })
 
       const nextSessionId = response.session.id
@@ -739,7 +762,7 @@ function RoomStudio() {
 
           {role === 'host' ? (
             <>
-              <Button onClick={() => void startRecordingAsHost()} disabled={!joined || isRecording}>
+              <Button onClick={() => void startRecordingAsHost()} disabled={!joined || isRecording || isFinalizing || status === 'uploading'}>
                 Start Mixed Recording
               </Button>
               <Button variant="danger" onClick={stopRecordingAsHost} disabled={!isRecording}>
@@ -800,6 +823,15 @@ function RoomStudio() {
           </p>
         </div>
 
+        {status === 'uploading' && !isRecording ? (
+          <p role="status" className="mt-3 text-sm text-amber-200">
+            {queueState.pendingChunks > 0
+              ? `Uploading your recording: ${queueState.pendingChunks} ${queueState.pendingChunks === 1 ? 'piece' : 'pieces'} left (${Math.ceil(queueState.pendingBytes / 1_000_000)} MB). Keep this tab open.`
+              : 'Finishing your recording. Keep this tab open.'}
+            {queueState.retrying && queueState.lastError ? ` Trying again: ${queueState.lastError}` : ''}
+          </p>
+        ) : null}
+
         {localCopy ? (
           <p className="mt-3 text-sm text-slate-300">
             A copy was sent to this computer&apos;s downloads.{' '}
@@ -845,8 +877,13 @@ function RoomStudio() {
           isRecording={isRecording}
           cameras={cameras}
           mainCameraId={mainCameraId}
-          onMainCameraChange={(deviceId) => void requestMedia(deviceId)}
-          isMainCameraLocked={joined || isRecording}
+          onMainCameraChange={(cameraId) => changeDevices({ cameraId })}
+          microphones={microphones}
+          microphoneId={microphoneId}
+          onMicrophoneChange={(nextMicrophoneId) => changeDevices({ microphoneId: nextMicrophoneId })}
+          localStream={localStream}
+          guestStream={remoteStream}
+          areMainDevicesLocked={joined || isRecording}
           secondCameraId={secondCamera.deviceId}
           secondCameraError={secondCamera.error}
           onSecondCameraChange={(deviceId) => {
@@ -856,7 +893,25 @@ function RoomStudio() {
             }
           }}
         />
-      ) : null}
+      ) : (
+        <article className="grid gap-4 rounded-2xl border border-white/10 bg-slate-900/70 p-5 shadow-glass sm:grid-cols-3">
+          <DeviceSelect
+            label="Microphone"
+            devices={microphones}
+            value={microphoneId}
+            disabled={joined || joinPendingApproval}
+            onChange={(nextMicrophoneId) => changeDevices({ microphoneId: nextMicrophoneId })}
+          />
+          <DeviceSelect
+            label="Camera"
+            devices={cameras}
+            value={mainCameraId}
+            disabled={joined || joinPendingApproval}
+            onChange={(cameraId) => changeDevices({ cameraId })}
+          />
+          <SoundMeter label="Your microphone" stream={localStream} />
+        </article>
+      )}
 
       <section className="grid gap-4 lg:grid-cols-2">
         <VideoTile title={`${localDisplayName} (local)`} stream={localStream} muted />

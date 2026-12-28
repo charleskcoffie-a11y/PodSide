@@ -47,6 +47,7 @@ export const writeSessionManifest = async (
     },
     session: {
       id: session.id,
+      title: session.title,
       status: session.status,
       startedAt: session.startedAt?.toISOString() ?? null,
       endedAt: session.endedAt?.toISOString() ?? null,

@@ -16,3 +16,6 @@ export const createParticipantId = () => {
 
   return `participant-${Math.random().toString(36).slice(2)}`
 }
+
+export const recordingName = (session: { title: string | null; startedAt: string | null }) =>
+  session.title || `Recording from ${formatDateTime(session.startedAt)}`

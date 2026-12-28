@@ -58,6 +58,7 @@ model Session {
   id          String        @id @default(cuid())
   roomId      String
   room        Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  title       String?
   status      SessionStatus @default(CONNECTED)
   startedAt   DateTime?
   endedAt     DateTime?

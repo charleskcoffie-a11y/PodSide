@@ -43,10 +43,12 @@ prisma/
 - Host controls start/stop recording.
 - The host's browser records one mixed video of host and guest.
 - The host sees a live preview of exactly what is recorded, and can change it before or during recording:
-  - Records in 1080p (default, about 2.7 GB per hour) or 720p. The server keeps the uploaded pieces as well as the final file, so allow twice that.
+  - Records in 1080p (default, about 2.7 GB per hour) or 720p. The server briefly needs twice that while it makes the final file, then removes the uploaded pieces.
   - A second camera on the host's computer. Its picture is mixed in; sound comes from the main microphone.
   - Layouts: side by side, framed, or speaker focus (switches to whoever is talking).
   - A name banner with a role or title for each person, and an episode title. Each can be hidden.
+- Host and guest can choose a microphone, and see its sound level, before joining.
+- Recordings are listed by episode title and can be deleted, along with their files.
 - A copy of the recording can also be saved to the host's computer when recording stops (on by default).
 - Recorder emits chunk uploads on configurable interval (`NEXT_PUBLIC_CHUNK_INTERVAL_MS`, default `4000`).
 - Chunk metadata includes room/session/participant/track/sequence/timestamp.
@@ -127,6 +129,7 @@ Backend: `http://localhost:4000`
 - `GET /api/rooms/:roomId`
 - `POST /api/sessions/start`
 - `POST /api/sessions/:sessionId/complete`
+- `DELETE /api/sessions/:sessionId`
 - `GET /api/sessions`
 - `GET /api/sessions/:sessionId`
 - `POST /api/uploads/chunk`
