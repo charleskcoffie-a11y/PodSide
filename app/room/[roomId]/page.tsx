@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'next/navigation'
+import { HostGate } from '@/components/auth/host-gate'
 import { Button } from '@/components/ui/button'
 import { StatusBadge } from '@/components/room/status-badge'
 import { VideoTile } from '@/components/room/video-tile'
@@ -47,7 +48,7 @@ const styleDisplayName = (name: string, nameStyle: NameStyle) => {
   return name
 }
 
-export default function RoomPage() {
+function RoomStudio() {
   const params = useParams<{ roomId: string }>()
   const searchParams = useSearchParams()
 
@@ -785,5 +786,17 @@ export default function RoomPage() {
         </Button>
       </div>
     </section>
+  )
+}
+
+export default function RoomPage() {
+  const role = toRole(useSearchParams().get('role'))
+
+  return role === 'host' ? (
+    <HostGate keepMounted>
+      <RoomStudio />
+    </HostGate>
+  ) : (
+    <RoomStudio />
   )
 }

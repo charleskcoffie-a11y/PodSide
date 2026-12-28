@@ -2,6 +2,7 @@ import path from 'node:path'
 import { Router } from 'express'
 import multer from 'multer'
 import { z } from 'zod'
+import { requireHost } from '../auth.js'
 import { prisma } from '../db/prisma.js'
 import { toTrackType, sanitizeSegment } from '../utils/identifiers.js'
 import type { RecordingStorageAdapter } from '../storage/storage-adapter.js'
@@ -84,6 +85,8 @@ const extensionFromMimeType = (mimeType: string) => {
 
 export const createUploadsRouter = (storageAdapter: RecordingStorageAdapter) => {
   const router = Router()
+  // Only the host uploads: the recording is mixed in the host's browser
+  router.use('/uploads', requireHost)
 
   router.post('/uploads/chunk', upload.single('chunk'), async (req, res) => {
     const parsed = chunkSchema.safeParse(req.body ?? {})

@@ -1,3 +1,4 @@
+import { hostFetch } from '../auth'
 import type { ChunkUploadPayload } from '../types'
 import {
   deleteChunkRecord,
@@ -188,7 +189,7 @@ export class ChunkUploadQueue {
         formData.append('timestamp', String(record.timestamp))
         formData.append('mimeType', record.mimeType)
 
-        const response = await fetch(`${this.options.serverUrl}/api/uploads/chunk`, {
+        const response = await hostFetch(`${this.options.serverUrl}/api/uploads/chunk`, {
           method: 'POST',
           body: formData,
         })

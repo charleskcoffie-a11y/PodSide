@@ -12,6 +12,8 @@
     "start": "concurrently -n web,server -c magenta,cyan \"next start\" \"npm run start --workspace server\"",
     "lint": "next lint",
     "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "admin:reset": "tsx prisma/reset-admin.mts",
     "db:generate": "prisma generate",
     "db:studio": "prisma studio",
     "db:seed": "tsx prisma/seed.ts",

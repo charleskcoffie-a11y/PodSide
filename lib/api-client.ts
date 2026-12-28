@@ -1,3 +1,4 @@
+import { hostFetch } from './auth'
 import { appConfig } from './config'
 import type { SessionDetail, SessionSummary } from './types'
 
@@ -15,6 +16,24 @@ const asJson = async <T>(response: Response): Promise<T> => {
   return (await response.json()) as T
 }
 
+export const login = async (email: string, password: string) =>
+  asJson<JsonResponse<{ token?: string; setupRequired?: boolean }>>(
+    await fetch(`${appConfig.serverUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    }),
+  )
+
+export const setUpAdmin = async (email: string, password: string) =>
+  asJson<JsonResponse<{ token: string }>>(
+    await fetch(`${appConfig.serverUrl}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    }),
+  )
+
 export const createRoom = async (roomCode?: string) => {
   return asJson<
     JsonResponse<{
@@ -24,7 +43,7 @@ export const createRoom = async (roomCode?: string) => {
       }
     }>
   >(
-    await fetch(`${appConfig.serverUrl}/api/rooms`, {
+    await hostFetch(`${appConfig.serverUrl}/api/rooms`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ roomCode }),
@@ -59,7 +78,7 @@ export const startSession = async (payload: {
       }
     }>
   >(
-    await fetch(`${appConfig.serverUrl}/api/sessions/start`, {
+    await hostFetch(`${appConfig.serverUrl}/api/sessions/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -78,7 +97,7 @@ export const completeSession = async (sessionId: string) => {
       }
     }>
   >(
-    await fetch(`${appConfig.serverUrl}/api/sessions/${sessionId}/complete`, {
+    await hostFetch(`${appConfig.serverUrl}/api/sessions/${sessionId}/complete`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
@@ -88,13 +107,13 @@ export const completeSession = async (sessionId: string) => {
 
 export const listSessions = async () => {
   return asJson<JsonResponse<{ sessions: SessionSummary[] }>>(
-    await fetch(`${appConfig.serverUrl}/api/sessions`, { cache: 'no-store' }),
+    await hostFetch(`${appConfig.serverUrl}/api/sessions`, { cache: 'no-store' }),
   )
 }
 
 export const getSession = async (sessionId: string) => {
   return asJson<JsonResponse<{ session: SessionDetail }>>(
-    await fetch(`${appConfig.serverUrl}/api/sessions/${sessionId}`, { cache: 'no-store' }),
+    await hostFetch(`${appConfig.serverUrl}/api/sessions/${sessionId}`, { cache: 'no-store' }),
   )
 }
 
@@ -111,7 +130,7 @@ export const finalizeTrackUpload = async (payload: {
       finalFilePath: string
     }>
   >(
-    await fetch(`${appConfig.serverUrl}/api/uploads/finalize`, {
+    await hostFetch(`${appConfig.serverUrl}/api/uploads/finalize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

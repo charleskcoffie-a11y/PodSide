@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { requireHost, toSignedFilePath } from '../auth.js'
 import { prisma } from '../db/prisma.js'
 import { writeSessionManifest } from '../utils/manifest.js'
 import { sanitizeSegment } from '../utils/identifiers.js'
@@ -13,6 +14,7 @@ const startSessionSchema = z.object({
 
 export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) => {
   const router = Router()
+  router.use('/sessions', requireHost)
 
   router.get('/sessions', async (_req, res) => {
     const sessions = await prisma.session.findMany({
@@ -56,7 +58,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
         status: session.status,
         startedAt: session.startedAt,
         endedAt: session.endedAt,
-        manifestPath: session.manifestPath,
+        manifestPath: toSignedFilePath(session.manifestPath),
         participants: session.participants,
         totalTracks: session.tracks.length,
         totalChunks: session.tracks.reduce(
@@ -68,7 +70,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
           participantName: track.participant.name,
           participantId: track.participant.externalId,
           trackType: track.trackType,
-          finalFilePath: track.finalFilePath,
+          finalFilePath: toSignedFilePath(track.finalFilePath),
           chunkCount: track._count.chunks,
           uploadCompleted: track.uploadCompleted,
         })),
@@ -110,7 +112,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
         status: session.status,
         startedAt: session.startedAt,
         endedAt: session.endedAt,
-        manifestPath: session.manifestPath,
+        manifestPath: toSignedFilePath(session.manifestPath),
         participants: session.participants.map((participant: (typeof session.participants)[number]) => ({
           id: participant.id,
           externalId: participant.externalId,
@@ -124,7 +126,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
             status: track.status,
             uploadCompleted: track.uploadCompleted,
             lastSequence: track.lastSequence,
-            finalFilePath: track.finalFilePath,
+            finalFilePath: toSignedFilePath(track.finalFilePath),
             startedAt: track.startedAt,
             endedAt: track.endedAt,
             chunks: track.chunks.map((chunk: (typeof track.chunks)[number]) => ({
@@ -133,7 +135,7 @@ export const createSessionsRouter = (storageAdapter: RecordingStorageAdapter) =>
               timestamp: chunk.timestampMs,
               sizeBytes: chunk.sizeBytes,
               mimeType: chunk.mimeType,
-              filePath: chunk.filePath,
+              filePath: toSignedFilePath(chunk.filePath),
             })),
           })),
         })),

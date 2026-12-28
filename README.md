@@ -41,7 +41,7 @@ prisma/
 - Host creates room and guest joins with code.
 - Host and guest get local/remote live WebRTC preview.
 - Host controls start/stop recording.
-- Each participant records local camera/mic stream (not mixed remote stream).
+- The host's browser records one mixed video of host and guest.
 - Recorder emits chunk uploads on configurable interval (`NEXT_PUBLIC_CHUNK_INTERVAL_MS`, default `4000`).
 - Chunk metadata includes room/session/participant/track/sequence/timestamp.
 - Upload queue retries with exponential backoff and persists queue records in IndexedDB.
@@ -64,12 +64,25 @@ DATABASE_URL="file:./dev.db"
 RECORDINGS_DIR="server/recordings"
 RECORDING_STORAGE_DRIVER=local
 
+TRUST_PROXY_HOPS=0
+
 # Cloudinary (set driver to cloudinary to enable)
 CLOUDINARY_CLOUD_NAME=""
 CLOUDINARY_API_KEY=""
 CLOUDINARY_API_SECRET=""
 CLOUDINARY_UPLOAD_FOLDER="podside-recordings"
 ```
+
+## Host login
+
+- **First time:** start the server, open **Create room** and log in with `admin` / `admin`. It only opens a setup screen, where you enter your email and choose a password (at least 12 characters). After that, `admin` / `admin` stops working.
+- Setup is open for one hour after the server starts. Do it right after deploying, because until then anyone can claim the admin login. To reopen it, restart the server.
+- The admin logs in to create rooms, record, and open recordings. Guests join by link and need no account. A login lasts 30 days.
+- **Forgotten password, or to change the email or password:** run `npm run admin:reset`, restart the server, and set it up again. This logs everyone out and cancels existing file links. Recordings are kept.
+- The admin login is stored in the database. If the host does not keep the database file between deployments, setup opens again.
+- In local storage mode, each file link works for 12 hours, for anyone who has that link.
+- In Cloudinary mode, files are public Cloudinary URLs: the login hides the list, but anyone with a file's URL can open it.
+- Set `TRUST_PROXY_HOPS=1` when the server sits behind one hosting proxy, so failed logins are limited per visitor.
 
 ## Storage location
 
@@ -94,12 +107,16 @@ Backend: `http://localhost:4000`
 - `npm run build` — build frontend + backend
 - `npm run start` — run production frontend + backend
 - `npm run db:migrate` — Prisma migrations
+- `npm run db:deploy` — apply migrations on a server
+- `npm run admin:reset` — remove the admin login so it can be set up again
 - `npm run db:generate` — Prisma client generation
 - `npm run db:seed` — seed demo room data
 - `npm run db:studio` — Prisma Studio
 
 ## API surface (MVP)
 
+- `POST /api/auth/login`
+- `POST /api/auth/setup`
 - `POST /api/rooms`
 - `GET /api/rooms/:roomId`
 - `POST /api/sessions/start`
@@ -112,6 +129,7 @@ Backend: `http://localhost:4000`
 
 ## Notes
 
-- This MVP intentionally avoids auth, timeline editing, live streaming, and AI features.
+- Everything except login, first-time setup, `GET /api/rooms/:roomId` and joining as guest needs a host login.
+- This MVP intentionally avoids user accounts, timeline editing, live streaming, and AI features.
 - Storage is adapter-friendly; local filesystem is default and Cloudinary is optional via env configuration.
 - TODO markers are included in code for multi-track sync metadata, FFmpeg merged outputs, and resumable multipart cloud upload paths.
