@@ -37,6 +37,12 @@ export const useRoomSignaling = ({
   const peerRef = useRef<RTCPeerConnection | null>(null)
   const remoteSocketIdRef = useRef<string | null>(null)
 
+  // Always read the latest stream and callbacks without reopening the socket when they change.
+  const localStreamRef = useRef(localStream)
+  localStreamRef.current = localStream
+  const callbacksRef = useRef({ onHostStartRecording, onHostStopRecording, onGuestJoinRequest, onGuestJoinCancelled })
+  callbacksRef.current = { onHostStartRecording, onHostStopRecording, onGuestJoinRequest, onGuestJoinCancelled }
+
   const [connected, setConnected] = useState(false)
   const [joined, setJoined] = useState(false)
   const [joining, setJoining] = useState(false)
@@ -58,9 +64,10 @@ export const useRoomSignaling = ({
       const peer = new RTCPeerConnection({ iceServers })
       remoteSocketIdRef.current = targetSocketId
 
-      if (localStream) {
-        localStream.getTracks().forEach((track) => {
-          peer.addTrack(track, localStream)
+      const currentStream = localStreamRef.current
+      if (currentStream) {
+        currentStream.getTracks().forEach((track) => {
+          peer.addTrack(track, currentStream)
         })
       }
 
@@ -92,7 +99,7 @@ export const useRoomSignaling = ({
       peerRef.current = peer
       return peer
     },
-    [localStream],
+    [],
   )
 
   const createOfferFor = useCallback(
@@ -242,12 +249,12 @@ export const useRoomSignaling = ({
     socket.on(
       'guest-join-request',
       (payload: { guestSocketId: string; participantId: string; name: string; nameStyle: NameStyle }) => {
-        onGuestJoinRequest?.(payload)
+        callbacksRef.current.onGuestJoinRequest?.(payload)
       },
     )
 
     socket.on('guest-join-cancelled', (payload: { guestSocketId: string; participantId: string }) => {
-      onGuestJoinCancelled?.(payload)
+      callbacksRef.current.onGuestJoinCancelled?.(payload)
     })
 
     socket.on('user-left', () => {
@@ -286,11 +293,11 @@ export const useRoomSignaling = ({
 
     socket.on('host-start-recording', (payload: { sessionId: string; chunkIntervalMs: number }) => {
       setActiveSessionId(payload.sessionId)
-      onHostStartRecording?.(payload)
+      callbacksRef.current.onHostStartRecording?.(payload)
     })
 
     socket.on('host-stop-recording', () => {
-      onHostStopRecording?.()
+      callbacksRef.current.onHostStopRecording?.()
     })
 
     socket.on('participant-upload-progress', (payload: UploadProgress) => {
@@ -306,7 +313,7 @@ export const useRoomSignaling = ({
       peerRef.current = null
       remoteSocketIdRef.current = null
     }
-  }, [createOfferFor, ensurePeerConnection, onGuestJoinCancelled, onGuestJoinRequest, onHostStartRecording, onHostStopRecording, role, serverUrl])
+  }, [createOfferFor, ensurePeerConnection, role, serverUrl])
 
   useEffect(() => {
     if (!peerRef.current || !localStream) {

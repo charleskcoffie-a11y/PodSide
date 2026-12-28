@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StreamMixer, type StreamMixerLayout } from '@/lib/mixer/stream-mixer'
 import { useChunkedRecorder, type RecorderChunk } from './use-chunked-recorder'
 
@@ -30,8 +30,6 @@ export const useMixedRecorder = ({
   onStop,
 }: UseMixedRecorderOptions) => {
   const mixerRef = useRef<StreamMixer | null>(null)
-  const mixedStreamRef = useRef<MediaStream | null>(null)
-  const [mixerReady, setMixerReady] = useState(false)
   const [currentLayout, setCurrentLayout] = useState<StreamMixerLayout>(layout)
 
   // Use the standard chunked recorder for the mixed stream
@@ -45,61 +43,58 @@ export const useMixedRecorder = ({
     onStop: onStop,
   })
 
-  // Initialize the mixer
-  useEffect(() => {
-    if (!isHost) {
-      setMixerReady(false)
-      return
-    }
-
-    const mixer = new StreamMixer({ layout: currentLayout })
-    mixerRef.current = mixer
-
-    // Add local stream
+  const participants = useMemo(() => {
+    const next = new Map<string, { stream: MediaStream; name: string }>()
     if (localStream) {
-      mixer.addStream(localStream, localParticipantId, localParticipantName)
+      next.set(localParticipantId, { stream: localStream, name: localParticipantName })
     }
-
-    // Add all remote streams
-    for (const [participantId, { stream, name }] of remoteStreams.entries()) {
-      mixer.addStream(stream, participantId, name)
+    for (const [participantId, remote] of remoteStreams.entries()) {
+      next.set(participantId, remote)
     }
+    return next
+  }, [localParticipantId, localParticipantName, localStream, remoteStreams])
+  const participantsRef = useRef(participants)
+  participantsRef.current = participants
 
-    setMixerReady(true)
+  // Guests may join or leave mid-recording: update the running mixer instead of replacing it
+  useEffect(() => {
+    mixerRef.current?.syncStreams(participants)
+  }, [participants])
 
-    return () => {
-      if (mixerRef.current) {
-        mixerRef.current.stop()
-        mixerRef.current = null
-      }
-      mixedStreamRef.current = null
-    }
-  }, [isHost, localStream, remoteStreams, localParticipantId, localParticipantName, currentLayout])
+  const releaseMixer = useCallback(() => {
+    mixerRef.current?.stop()
+    mixerRef.current = null
+  }, [])
 
-  // Start mixing streams and recording
+  useEffect(() => releaseMixer, [releaseMixer])
+
+  // Each recording gets its own mixer, so a second recording in the same room works
   const start = useCallback(
     async (chunkIntervalMs: number) => {
-      if (!mixerRef.current || !isHost) {
-        throw new Error('Mixer not ready or not host')
+      if (!isHost) {
+        throw new Error('Only the host can record the mixed stream')
       }
 
-      // Start the mixer
-      const mixedStream = await mixerRef.current.start()
-      mixedStreamRef.current = mixedStream
+      releaseMixer()
+      const mixer = new StreamMixer({ layout: currentLayout })
+      mixerRef.current = mixer
+      mixer.syncStreams(participantsRef.current)
 
-      // Start recording the mixed stream
-      await startChunkedRecorder(mixedStream, chunkIntervalMs)
+      try {
+        await startChunkedRecorder(await mixer.start(), chunkIntervalMs)
+      } catch (error) {
+        releaseMixer()
+        throw error
+      }
     },
-    [isHost, startChunkedRecorder],
+    [currentLayout, isHost, releaseMixer, startChunkedRecorder],
   )
 
   // Stop recording
   const stop = useCallback(() => {
     stopChunkedRecorder()
-    if (mixerRef.current) {
-      mixerRef.current.stop()
-    }
-  }, [stopChunkedRecorder])
+    releaseMixer()
+  }, [releaseMixer, stopChunkedRecorder])
 
   // Change layout at runtime
   const changeLayout = useCallback((newLayout: StreamMixerLayout) => {
@@ -117,7 +112,7 @@ export const useMixedRecorder = ({
   }, [])
 
   return {
-    mixerReady,
+    mixerReady: isHost,
     isRecording,
     elapsedSeconds,
     start,
