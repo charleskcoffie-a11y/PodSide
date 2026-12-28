@@ -1,4 +1,5 @@
 import type { Server, Socket } from 'socket.io'
+import { isHostToken } from '../auth.js'
 import { sanitizeSegment } from '../utils/identifiers.js'
 
 type JoinRoomPayload = {
@@ -7,6 +8,7 @@ type JoinRoomPayload = {
   nameStyle?: string
   participantId: string
   role: 'host' | 'guest'
+  hostToken?: string | null
 }
 
 type NameStyle = 'classic' | 'uppercase' | 'highlight'
@@ -186,6 +188,10 @@ const joinRoom = (io: Server, socket: Socket, payload: JoinRoomPayload): JoinRoo
     return { ok: false, reason: 'Invalid room or participant identifier.' }
   }
 
+  if (payload.role !== 'guest' && !isHostToken(payload.hostToken)) {
+    return { ok: false, reason: 'Please log in as host.' }
+  }
+
   const joinState = canJoinRoom(roomId, payload.role)
   if (!joinState.ok) {
     return joinState
@@ -225,6 +231,13 @@ const joinRoom = (io: Server, socket: Socket, payload: JoinRoomPayload): JoinRoo
 
   return addMemberToRoom(socket, roomId, member)
 }
+
+const areInSameRoom = (socketId: string, otherSocketId: string) => {
+  const roomId = socketRoomLookup.get(socketId)
+  return roomId !== undefined && roomId === socketRoomLookup.get(otherSocketId)
+}
+
+const isHostOf = (socketId: string, roomId: string) => roomMembers.get(roomId)?.get(socketId)?.role === 'host'
 
 export const installSignalingHandlers = (io: Server) => {
   io.on('connection', (socket) => {
@@ -319,15 +332,21 @@ export const installSignalingHandlers = (io: Server) => {
     })
 
     socket.on('offer', ({ targetId, sdp }: SignalPayload) => {
-      io.to(targetId).emit('offer', { fromId: socket.id, sdp })
+      if (areInSameRoom(socket.id, targetId)) {
+        io.to(targetId).emit('offer', { fromId: socket.id, sdp })
+      }
     })
 
     socket.on('answer', ({ targetId, sdp }: SignalPayload) => {
-      io.to(targetId).emit('answer', { fromId: socket.id, sdp })
+      if (areInSameRoom(socket.id, targetId)) {
+        io.to(targetId).emit('answer', { fromId: socket.id, sdp })
+      }
     })
 
     socket.on('ice-candidate', ({ targetId, candidate }: IcePayload) => {
-      io.to(targetId).emit('ice-candidate', { fromId: socket.id, candidate })
+      if (areInSameRoom(socket.id, targetId)) {
+        io.to(targetId).emit('ice-candidate', { fromId: socket.id, candidate })
+      }
     })
 
     socket.on(
@@ -336,7 +355,7 @@ export const installSignalingHandlers = (io: Server) => {
         const normalizedRoomId = sanitizeSegment(roomId).toUpperCase()
         const normalizedSessionId = sanitizeSegment(sessionId)
 
-        if (!normalizedRoomId || !normalizedSessionId) {
+        if (!normalizedSessionId || !isHostOf(socket.id, normalizedRoomId)) {
           return
         }
 
@@ -351,7 +370,7 @@ export const installSignalingHandlers = (io: Server) => {
 
     socket.on('host-stop-recording', ({ roomId }: { roomId: string }) => {
       const normalizedRoomId = sanitizeSegment(roomId).toUpperCase()
-      if (!normalizedRoomId) {
+      if (!isHostOf(socket.id, normalizedRoomId)) {
         return
       }
 
@@ -360,7 +379,7 @@ export const installSignalingHandlers = (io: Server) => {
 
     socket.on('upload-progress', (payload: UploadProgressPayload) => {
       const normalizedRoomId = sanitizeSegment(payload.roomId).toUpperCase()
-      if (!normalizedRoomId) {
+      if (!normalizedRoomId || socketRoomLookup.get(socket.id) !== normalizedRoomId) {
         return
       }
 

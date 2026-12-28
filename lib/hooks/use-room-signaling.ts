@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { io, type Socket } from 'socket.io-client'
+import { getHostToken } from '../auth'
 import type { NameStyle, ParticipantRole, RoomUser, UploadProgress } from '../types'
 
 type UseRoomSignalingOptions = {
@@ -146,6 +147,7 @@ export const useRoomSignaling = ({
       nameStyle: participantNameStyle,
       participantId,
       role,
+      hostToken: role === 'host' ? getHostToken() : undefined,
     })
   }, [participantId, participantName, participantNameStyle, role, roomId])
 

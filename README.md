@@ -41,7 +41,7 @@ prisma/
 - Host creates room and guest joins with code.
 - Host and guest get local/remote live WebRTC preview.
 - Host controls start/stop recording.
-- Each participant records local camera/mic stream (not mixed remote stream).
+- The host's browser records one mixed video of host and guest.
 - Recorder emits chunk uploads on configurable interval (`NEXT_PUBLIC_CHUNK_INTERVAL_MS`, default `4000`).
 - Chunk metadata includes room/session/participant/track/sequence/timestamp.
 - Upload queue retries with exponential backoff and persists queue records in IndexedDB.
@@ -64,12 +64,25 @@ DATABASE_URL="file:./dev.db"
 RECORDINGS_DIR="server/recordings"
 RECORDING_STORAGE_DRIVER=local
 
+# Required for host login: at least 12 characters
+HOST_PASSWORD=""
+TRUST_PROXY_HOPS=0
+
 # Cloudinary (set driver to cloudinary to enable)
 CLOUDINARY_CLOUD_NAME=""
 CLOUDINARY_API_KEY=""
 CLOUDINARY_API_SECRET=""
 CLOUDINARY_UPLOAD_FOLDER="podside-recordings"
 ```
+
+## Host login
+
+- Set `HOST_PASSWORD` (at least 12 characters) on the server, then restart it. Without it, nobody can host or open recordings.
+- The host logs in to create rooms, record, and open recordings. Guests join by link and need no account.
+- A login lasts 30 days. Changing `HOST_PASSWORD` logs everyone out and cancels existing file links.
+- In local storage mode, each file link works for 12 hours, for anyone who has that link.
+- In Cloudinary mode, files are public Cloudinary URLs: the login hides the list, but anyone with a file's URL can open it.
+- Set `TRUST_PROXY_HOPS=1` when the server sits behind one hosting proxy, so failed logins are limited per visitor.
 
 ## Storage location
 
@@ -100,6 +113,7 @@ Backend: `http://localhost:4000`
 
 ## API surface (MVP)
 
+- `POST /api/auth/login`
 - `POST /api/rooms`
 - `GET /api/rooms/:roomId`
 - `POST /api/sessions/start`
@@ -112,6 +126,7 @@ Backend: `http://localhost:4000`
 
 ## Notes
 
-- This MVP intentionally avoids auth, timeline editing, live streaming, and AI features.
+- Everything except login, `GET /api/rooms/:roomId` and joining as guest needs a host login.
+- This MVP intentionally avoids user accounts, timeline editing, live streaming, and AI features.
 - Storage is adapter-friendly; local filesystem is default and Cloudinary is optional via env configuration.
 - TODO markers are included in code for multi-track sync metadata, FFmpeg merged outputs, and resumable multipart cloud upload paths.

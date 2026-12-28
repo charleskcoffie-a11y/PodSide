@@ -5,6 +5,8 @@ import path from 'node:path'
 import { createServer } from 'node:http'
 import { Server } from 'socket.io'
 import { appConfig } from './config.js'
+import { MIN_PASSWORD_LENGTH, isLoginConfigured, requireHost, requireSignedFile } from './auth.js'
+import authRouter from './routes/auth.js'
 import roomsRouter from './routes/rooms.js'
 import { createSessionsRouter } from './routes/sessions.js'
 import { createUploadsRouter } from './routes/uploads.js'
@@ -14,6 +16,7 @@ import { LocalRecordingStorageAdapter } from './storage/local-storage-adapter.js
 import type { RecordingStorageAdapter } from './storage/storage-adapter.js'
 
 const app = express()
+app.set('trust proxy', appConfig.trustProxyHops)
 const httpServer = createServer(app)
 
 const io = new Server(httpServer, {
@@ -56,9 +59,9 @@ app.get('/health', (_req, res) => {
 })
 
 if (appConfig.storageDriver === 'local') {
-  app.use('/recordings', express.static(appConfig.recordingsDir))
+  app.use('/recordings', requireSignedFile, express.static(appConfig.recordingsDir))
 
-  app.get('/api/recordings/file', (req, res) => {
+  app.get('/api/recordings/file', requireHost, (req, res) => {
     const rawRelativePath = String(req.query.path ?? '')
     const sanitizedPath = rawRelativePath.replace(/\.\./g, '')
 
@@ -77,6 +80,7 @@ if (appConfig.storageDriver === 'local') {
   })
 }
 
+app.use('/api', authRouter)
 app.use('/api', roomsRouter)
 app.use('/api', createSessionsRouter(storageAdapter))
 app.use('/api', createUploadsRouter(storageAdapter))
@@ -90,4 +94,7 @@ app.use((error: Error, _req: express.Request, res: express.Response, _next: expr
 
 httpServer.listen(appConfig.port, () => {
   console.log(`Podside server listening on http://localhost:${appConfig.port} using ${appConfig.storageDriver} storage`)
+  if (!isLoginConfigured) {
+    console.warn(`Host login is disabled: set HOST_PASSWORD to at least ${MIN_PASSWORD_LENGTH} characters.`)
+  }
 })

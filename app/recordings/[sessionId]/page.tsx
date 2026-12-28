@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { useEffect, useMemo, useState } from 'react'
 import { getSession } from '@/lib/api-client'
+import { HostGate } from '@/components/auth/host-gate'
 import { appConfig } from '@/lib/config'
 import type { SessionDetail } from '@/lib/types'
 import { formatDateTime } from '@/lib/utils'
@@ -13,7 +14,7 @@ const toRecordingUrl = (filePath: string) =>
     ? filePath
     : `${appConfig.serverUrl}/recordings/${filePath}`
 
-export default function SessionDetailPage() {
+function SessionDetails() {
   const params = useParams<{ sessionId: string }>()
   const sessionId = useMemo(() => params.sessionId, [params.sessionId])
 
@@ -137,5 +138,13 @@ export default function SessionDetailPage() {
         ))}
       </div>
     </section>
+  )
+}
+
+export default function SessionDetailPage() {
+  return (
+    <HostGate>
+      <SessionDetails />
+    </HostGate>
   )
 }

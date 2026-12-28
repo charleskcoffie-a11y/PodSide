@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { z } from 'zod'
+import { requireHost } from '../auth.js'
 import { prisma } from '../db/prisma.js'
 import { createRoomCode, sanitizeSegment } from '../utils/identifiers.js'
 
@@ -9,7 +10,7 @@ const createRoomSchema = z.object({
   roomCode: z.string().min(4).max(16).optional(),
 })
 
-router.post('/rooms', async (req, res) => {
+router.post('/rooms', requireHost, async (req, res) => {
   const parsed = createRoomSchema.safeParse(req.body ?? {})
   if (!parsed.success) {
     res.status(400).json({ ok: false, error: 'Invalid room payload.' })
@@ -68,12 +69,6 @@ router.get('/rooms/:roomId', async (req, res) => {
 
   const room = await prisma.room.findUnique({
     where: { code: roomCode },
-    include: {
-      sessions: {
-        orderBy: { createdAt: 'desc' },
-        take: 1,
-      },
-    },
   })
 
   if (!room) {
@@ -88,14 +83,6 @@ router.get('/rooms/:roomId', async (req, res) => {
       roomId: room.code,
       code: room.code,
       status: room.status,
-      latestSession: room.sessions[0]
-        ? {
-            id: room.sessions[0].id,
-            status: room.sessions[0].status,
-            startedAt: room.sessions[0].startedAt,
-            endedAt: room.sessions[0].endedAt,
-          }
-        : null,
     },
   })
 })

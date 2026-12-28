@@ -2,13 +2,14 @@
 
 import { FormEvent, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { HostGate } from '@/components/auth/host-gate'
 import { createRoom } from '@/lib/api-client'
 import { createParticipantId } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { DeviceCheckPanel } from '@/components/room/device-check-panel'
 import type { NameStyle } from '@/lib/types'
 
-export default function CreateRoomPage() {
+function CreateRoom() {
   const router = useRouter()
   const [name, setName] = useState('Host')
   const [nameStyle, setNameStyle] = useState<NameStyle>('classic')
@@ -83,5 +84,13 @@ export default function CreateRoomPage() {
         />
       </div>
     </section>
+  )
+}
+
+export default function CreateRoomPage() {
+  return (
+    <HostGate>
+      <CreateRoom />
+    </HostGate>
   )
 }

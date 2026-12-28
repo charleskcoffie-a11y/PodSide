@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { listSessions } from '@/lib/api-client'
+import { HostGate } from '@/components/auth/host-gate'
 import { appConfig } from '@/lib/config'
 import type { SessionSummary } from '@/lib/types'
 import { formatDateTime } from '@/lib/utils'
@@ -12,7 +13,7 @@ const toRecordingUrl = (filePath: string) =>
     ? filePath
     : `${appConfig.serverUrl}/recordings/${filePath}`
 
-export default function RecordingsPage() {
+function RecordingsList() {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -99,5 +100,13 @@ export default function RecordingsPage() {
         </ul>
       )}
     </section>
+  )
+}
+
+export default function RecordingsPage() {
+  return (
+    <HostGate>
+      <RecordingsList />
+    </HostGate>
   )
 }
